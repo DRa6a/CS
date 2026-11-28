@@ -36,6 +36,11 @@ public final class ChatService {
 		this.capacity = Math.max(20, capacity);
 	}
 
+	/** 只增计数：WebSocket 推送用来跳过没变化的全量序列化 */
+	public synchronized long version() {
+		return seq;
+	}
+
 	/**
 	 * 追加一行。
 	 *

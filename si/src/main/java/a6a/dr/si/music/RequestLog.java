@@ -62,9 +62,15 @@ public final class RequestLog {
 
 	private final int capacity;
 	private final LinkedList<Entry> entries = new LinkedList<>();
+	/** 只增计数：WebSocket 推送靠它判断「这次真的变了没有」，避免每秒全量序列化 */
+	private volatile long version;
 
 	public RequestLog(int capacity) {
 		this.capacity = Math.max(5, capacity);
+	}
+
+	public long version() {
+		return version;
 	}
 
 	public synchronized void add(Entry entry) {
@@ -72,6 +78,7 @@ public final class RequestLog {
 		while (entries.size() > capacity) {
 			entries.removeLast();
 		}
+		version++;
 	}
 
 	/**
@@ -87,6 +94,7 @@ public final class RequestLog {
 			entry.message = message;
 		}
 		recompute(entry);
+		version++;
 	}
 
 	/**
@@ -102,6 +110,7 @@ public final class RequestLog {
 		// 已经回报过就别覆盖：客户端可能比服务端登记还快
 		entry.listeners.putIfAbsent(listener, QUEUED);
 		recompute(entry);
+		version++;
 	}
 
 	/**
@@ -125,6 +134,7 @@ public final class RequestLog {
 				touched++;
 			}
 		}
+		if (touched > 0) version++;
 		return touched;
 	}
 
@@ -139,6 +149,7 @@ public final class RequestLog {
 		entry.playing = 0;
 		if (state != null) entry.state = state;
 		if (message != null) entry.message = message;
+		version++;
 	}
 
 	/** 由各接收者的状态聚合出整体状态 */

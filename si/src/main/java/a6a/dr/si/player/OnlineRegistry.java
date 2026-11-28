@@ -19,20 +19,27 @@ public final class OnlineRegistry {
 
 	private static final Map<UUID, Info> ONLINE = new ConcurrentHashMap<>();
 	private static final Map<String, Info> BY_NAME = new ConcurrentHashMap<>();
+	private static volatile long version;
 
 	private OnlineRegistry() {
+	}
+
+	public static long version() {
+		return version;
 	}
 
 	public static void put(Info info) {
 		Info old = ONLINE.put(info.uuid(), info);
 		if (old != null) BY_NAME.remove(lower(old.name()), old);
 		BY_NAME.put(lower(info.name()), info);
+		version++;
 	}
 
 	public static void remove(UUID uuid) {
 		if (uuid == null) return;
 		Info old = ONLINE.remove(uuid);
 		if (old != null) BY_NAME.remove(lower(old.name()), old);
+		version++;
 	}
 
 	public static Info get(UUID uuid) {
@@ -73,5 +80,6 @@ public final class OnlineRegistry {
 	public static void clear() {
 		ONLINE.clear();
 		BY_NAME.clear();
+		version++;
 	}
 }

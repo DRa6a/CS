@@ -14,6 +14,7 @@ import java.net.SocketException;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
@@ -57,6 +58,9 @@ public final class WsHub {
 
 		/** kind 为 entries / chat / playing / players / events，返回完整 JSON 对象字符串 */
 		String snapshot(String kind, SessionStore.Session session);
+
+		/** 对应数据源的只增版本号：没变化时直接跳过序列化 */
+		long version(String kind);
 	}
 
 	private final Source source;
@@ -69,6 +73,7 @@ public final class WsHub {
 		return thread;
 	});
 	private final java.util.Set<Client> clients = ConcurrentHashMap.newKeySet();
+	private final Map<String, Long> lastVersions = new ConcurrentHashMap<>();
 	private volatile boolean running;
 
 	public WsHub(Source source, String bindAddress, int port, InetSocketAddress upstream) throws IOException {
@@ -84,7 +89,8 @@ public final class WsHub {
 
 	public void start() {
 		running = true;
-		ticker.scheduleWithFixedDelay(this::pushUpdates, 1, 1, TimeUnit.SECONDS);
+		// 2 秒一次足够「实时」，比每秒全量快照省很多 CPU；真正变化时才序列化
+		ticker.scheduleWithFixedDelay(this::pushUpdates, 1, 2, TimeUnit.SECONDS);
 		Thread accept = new Thread(this::acceptLoop, "Si-WS-Accept");
 		accept.setDaemon(true);
 		accept.start();
@@ -251,14 +257,31 @@ public final class WsHub {
 		}
 	}
 
-	/** 每秒对比五份快照，只推变化的 */
+	/**
+	 * 先按数据源版本号判断有没有变化，再对在线客户端逐个生成快照。
+	 *
+	 * <p>没人连接时整段直接返回；数据没变时连 GSON 都不跑，空闲时几乎零开销。</p>
+	 */
 	private void pushUpdates() {
+		if (clients.isEmpty()) return;
+		List<String> changed = new ArrayList<>(KINDS.length);
+		for (String kind : KINDS) {
+			long version;
+			try {
+				version = source.version(kind);
+			} catch (Exception e) {
+				version = Long.MIN_VALUE;
+			}
+			Long previous = lastVersions.put(kind, version);
+			if (previous == null || previous != version) changed.add(kind);
+		}
+		if (changed.isEmpty()) return;
 		for (Client client : clients) {
 			if (client.socket.isClosed()) {
 				clients.remove(client);
 				continue;
 			}
-			for (String kind : KINDS) {
+			for (String kind : changed) {
 				try {
 					String json = source.snapshot(kind, client.session);
 					if (json == null) continue;
