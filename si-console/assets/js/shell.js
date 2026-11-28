@@ -191,6 +191,7 @@
         '</a>' +
         '<nav class="top-tabs">' + tabs + '</nav>' +
         '<div class="header-right">' +
+          '<span class="badge warn hidden" id="offlineBadge" title="服务器暂时连不上，显示的是本地缓存">离线模式</span>' +
           '<button class="icon-btn" id="sideToggle" title="正在播放" aria-label="正在播放" aria-expanded="false">' + svg('note') + '</button>' +
           '<a class="status-pill" id="statusPill" href="settings.html" data-page="settings" title="查看连接状态">' +
             '<span class="status-dot"></span><span id="statusText">' +
@@ -216,6 +217,49 @@
       }).join('');
     }
   }
+
+  /* -------------------------------------------------- 离线提示 */
+  function setOfflineMode(on) {
+    var b = SI.qs('#offlineBadge');
+    if (b) b.classList.toggle('hidden', !on);
+    document.body.classList.toggle('offline-mode', !!on);
+  }
+  SI.setOfflineMode = setOfflineMode;
+
+  /* -------------------------------------------------- 首屏加载动画
+     进度：检查缓存 → 连接服务器 → 拉取数据 → 就绪；连接失败由重试面板承接。 */
+  var loaderEl = null;
+  function showLoader(step, pct) {
+    if (!loaderEl) {
+      loaderEl = document.createElement('div');
+      loaderEl.id = 'bootLoader';
+      loaderEl.className = 'boot-loader';
+      loaderEl.innerHTML =
+        '<div class="boot-card">' +
+          '<div class="boot-logo">' + svg('sakura') + '</div>' +
+          '<div class="boot-title">点歌台</div>' +
+          '<div class="boot-bar"><div class="boot-fill"></div></div>' +
+          '<div class="boot-pct">0%</div>' +
+          '<div class="boot-step">正在准备…</div>' +
+          '<div class="boot-error" hidden></div>' +
+        '</div>';
+      document.body.appendChild(loaderEl);
+    }
+    loaderEl.hidden = false;
+    loaderEl.classList.remove('done', 'failed');
+    var fill = SI.qs('.boot-fill', loaderEl), pctEl = SI.qs('.boot-pct', loaderEl);
+    var stepEl = SI.qs('.boot-step', loaderEl);
+    if (fill) fill.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    if (pctEl) pctEl.textContent = Math.round(pct) + '%';
+    if (stepEl) stepEl.textContent = step;
+  }
+  function hideLoader() {
+    if (!loaderEl) return;
+    loaderEl.classList.add('done');
+    setTimeout(function () { if (loaderEl) loaderEl.hidden = true; }, 320);
+  }
+  SI.showLoader = showLoader;
+  SI.hideLoader = hideLoader;
 
   /** 只切高亮，不重建外壳（重建会丢掉顶栏上已绑的事件） */
   function setActiveNav(page) {
@@ -560,13 +604,22 @@
   }
 
   async function loadPageHtml(page) {
-    var res = await fetch(PAGE_FILES[page], { credentials: 'omit', cache: 'no-store' });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    var text = await res.text();
-    var doc = new DOMParser().parseFromString(text, 'text/html');
-    var main = doc.querySelector('main.wrap');
-    if (!main) throw new Error('页面结构不认识');
-    return { html: main.innerHTML, title: doc.title };
+    try {
+      var res = await fetch(PAGE_FILES[page], { credentials: 'omit', cache: 'no-store' });
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      var text = await res.text();
+      var doc = new DOMParser().parseFromString(text, 'text/html');
+      var main = doc.querySelector('main.wrap');
+      if (!main) throw new Error('页面结构不认识');
+      var data = { html: main.innerHTML, title: doc.title };
+      SI.pageCacheSet(page, data);
+      setOfflineMode(false);
+      return data;
+    } catch (e) {
+      var cached = SI.pageCacheGet(page);
+      if (cached) { setOfflineMode(true); return cached; }
+      throw e;
+    }
   }
 
   function stopPagePolls() {
@@ -641,8 +694,26 @@
     renderShell();
     renderSideShell();
     currentPage = document.body.dataset.page || pageOfFile(location.pathname) || 'request';
-    ensureAuth();
+
+    /* 1) 检查本地缓存：聊天 / 页面壳的数据由各 init 从 localStorage 先画出来 */
+    showLoader('检查本地缓存…', 20);
+    setTimeout(function () {
+      /* 2) 连接服务器 */
+      showLoader('连接服务器…', 55);
+      healthCheck();
+    }, 160);
+
+    function healthCheck() {
+      SI.api('/api/health', { auth: false, etag: false }).then(function () {
+        ensureAuth();
+      }).catch(function () {
+        ensureAuth(); /* 5.3 会在这里补重试面板，已缓存的页面不清空 */
+      });
+    }
+
     SI.authReady.then(function () {
+      /* 3) 拉取最新数据 */
+      showLoader('拉取最新数据…', 85);
       SI.wsConnect();
       refreshHeader();
       loadSide();
@@ -653,6 +724,9 @@
       SI.on('ws:fallback', function (s) {
         if (s === 'closed') { loadSide(); refreshHeader(); }
       });
+      /* 4) 就绪 */
+      showLoader('就绪', 100);
+      setTimeout(hideLoader, 240);
     });
     SI.on('web-player', function (s) {
       renderSideNow();

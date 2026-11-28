@@ -128,6 +128,17 @@
     SI.set({ serverStartedAt: n });
     SI.emit('server-restart', n);
   };
+  /* 整站页面壳缓存：离线时点歌 / 聊天 / 设置仍可打开 */
+  SI.pageCacheGet = function (page) {
+    var all = SI.cacheGet('page_cache');
+    return (all && all.pages && all.pages[page]) || null;
+  };
+  SI.pageCacheSet = function (page, data) {
+    var all = SI.cacheGet('page_cache') || { pages: {} };
+    all.pages = all.pages || {};
+    all.pages[page] = { html: data.html, title: data.title };
+    SI.cacheSet('page_cache', all);
+  };
   /* 清掉所有带版本号的本地缓存（聊天 / 页面 / 历史 / 封面等），登录信息保留 */
   SI.clearSiteCache = function () {
     var keys = [];
