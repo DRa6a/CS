@@ -3,7 +3,7 @@ package a6a.dr.cu.timeline;
 import a6a.dr.cu.audio.AudioEngine;
 import a6a.dr.cu.audio.Track;
 import a6a.dr.cu.input.CuKeys;
-import com.mojang.blaze3d.platform.InputConstants;
+import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -11,84 +11,79 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Objects;
+import java.util.Set;
 
 /**
- * 歌曲时间轴：按播放顺序横向铺开当前队列。
+ * 歌曲时间轴：只负责展示与「叉掉」，不能在界面里暂停、切歌或拖动进度。
  *
- * <p>能力：</p>
  * <ul>
- *   <li>一个明确的快捷键（默认 {@code M}）打开 / 收起，控制设置里可改键；</li>
- *   <li>拖动卡片重排，松手立刻写回 {@link AudioEngine} 的播放队列；</li>
- *   <li>每张卡片右上角的 × 把歌移出队列（移掉当前这首就是切到下一首）；</li>
- *   <li>暂停 / 继续按钮，以及在界面里按空格切换；</li>
- *   <li>打开、切歌、队列变化时自动重建列表、把正在播放的卡片居中并高亮。</li>
+ *   <li>上方是播放时间轴，当前播放的卡片有一条只读进度条；</li>
+ *   <li>下方是本地播放历史（{@link PlayHistory}）；</li>
+ *   <li>Ctrl 多选、Del 删除选中项（队列移除对应歌曲，历史直接删除）；</li>
+ *   <li>双击卡片空白处复制网易云链接；卡片右上角 × 叉掉。</li>
  * </ul>
  *
- * <p>界面不持有队列状态：每 tick 比对 {@link AudioEngine#revision()} 和当前曲目 id，
- * 变了才重新拉快照。所以网页点歌、插播、手动同意、/si stop 都会自然同步过来。</p>
+ * <p>整体用原版风格的灰白配色与按钮，不自己造霓虹深色风格。界面不持有队列状态，
+ * 每 tick 比对 {@link AudioEngine#revision()} / {@link PlayHistory#revision()} 才重建快照。</p>
  */
 public final class TimelineScreen extends Screen {
-	private static final int CARD_W = 138;
-	private static final int CARD_H = 72;
-	private static final int GAP = 14;
+	private static final int CARD_W = 150;
+	private static final int CARD_H = 86;
+	private static final int GAP = 10;
 	private static final int STEP = CARD_W + GAP;
 	private static final int PAD = 18;
 	private static final int X_SIZE = 12;
-	private static final int EDGE = 20;
+	private static final int EDGE = 18;
 	private static final int SCROLL_STEP = 60;
+	private static final int HISTORY_ROW = 16;
 
-	private static final int PANEL_BG = 0xE20B1018;
-	private static final int PANEL_EDGE = 0xFF2B3A52;
-	private static final int AXIS = 0xFF3B4C68;
-	private static final int CARD_BG = 0xF0182030;
-	private static final int CARD_HOVER = 0xF0263550;
-	private static final int CARD_CURRENT = 0xF01B3B56;
-	private static final int CARD_HOLE = 0x80101824;
-	private static final int CARD_FLOAT = 0xF5223450;
-	private static final int ACCENT = 0xFF66D9FF;
-	private static final int DOT = 0xFF7E90AE;
-	private static final int DROP = 0xFFFFD166;
+	/* 原版风格配色：半透明黑底 + 浅灰边框 + 白/灰文字 */
+	private static final int PANEL_BG = 0x99000000;
+	private static final int PANEL_EDGE = 0xFF8B8B8B;
+	private static final int CARD_BG = 0xAA202020;
+	private static final int CARD_HOVER = 0xAA303030;
+	private static final int CARD_CURRENT = 0xAA2A3A44;
+	private static final int SELECTED = 0x995B8DB8;
+	private static final int BAR_BG = 0xFF303030;
+	private static final int BAR_FG = 0xFF6DB7C4;
 	private static final int WHITE = 0xFFFFFFFF;
-	private static final int GRAY = 0xFFA9B7CC;
-	private static final int DIM = 0xFF71819A;
-	private static final int X_BG = 0xFF3A2632;
-	private static final int X_HOVER = 0xFFC4505C;
+	private static final int GRAY = 0xFFB0B0B0;
+	private static final int DIM = 0xFF808080;
+	private static final int X_BG = 0xFF444444;
+	private static final int X_HOVER = 0xFFB04040;
 
 	private final Screen parent;
 	private List<Track> tracks = List.of();
+	private List<PlayHistory.Entry> history = List.of();
 	private long lastRevision = -1L;
-	private String lastCurrentId = null;
+	private long lastHistoryRevision = -1L;
 
-	private Button pauseButton;
-	private Button locateButton;
 	private Button closeButton;
 
-	// 布局（每次 init / resize / 队列变化重算）
+	// 布局
 	private int stripLeft;
 	private int stripRight;
-	private int stripTop;
-	private int stripBottom;
-	private int axisY;
 	private int cardY;
+	private int stripBottom;
+	private int historyTop;
+	private int historyBottom;
 	private int baseX;
 	private int maxScroll;
 	private int scroll;
 
 	// 交互
-	private boolean dragging;
-	private int dragFrom = -1;
-	private int dragTarget = -1;
-	private double lastMouseX;
 	private boolean panning;
 	private double panStartX;
 	private int panStartScroll;
 	private int hovered = -1;
 	private int hoveredX = -1;
-	private int focusedIndex = -1;
+	private int historyScroll;
+	private final Set<String> selected = new HashSet<>();
 
 	public TimelineScreen(Screen parent) {
 		super(Component.translatable("cu.timeline.title"));
@@ -101,8 +96,6 @@ public final class TimelineScreen extends Screen {
 		if (current instanceof TimelineScreen timeline) {
 			timeline.onClose();
 		} else if (current == null) {
-			// 快捷键是在客户端 tick 里响应的，用 Gui#setScreen 就好，
-			// 不用 setScreenAndShow（那个会强制补一帧，tick 里套渲染没必要）
 			minecraft.gui.setScreen(new TimelineScreen(null));
 		}
 	}
@@ -112,27 +105,15 @@ public final class TimelineScreen extends Screen {
 	@Override
 	protected void init() {
 		this.clearWidgets();
-		int centerX = this.width / 2;
-		int y = this.height - 30;
-		this.pauseButton = addRenderableWidget(Button.builder(Component.translatable("cu.timeline.pause"),
-						b -> {
-							AudioEngine.get().togglePause();
-							sync(false);
-						})
-				.bounds(centerX - 166, y, 104, 20).build());
-		this.locateButton = addRenderableWidget(Button.builder(Component.translatable("cu.timeline.locate"),
-						b -> focusCurrent())
-				.bounds(centerX - 52, y, 104, 20).build());
 		this.closeButton = addRenderableWidget(Button.builder(Component.translatable("cu.timeline.close"),
 						b -> onClose())
-				.bounds(centerX + 62, y, 104, 20).build());
-		sync(true);
+				.bounds(this.width / 2 - 50, this.height - 28, 100, 20).build());
+		sync();
 	}
 
 	@Override
 	public void added() {
-		// 打开界面时 KeyMapping.releaseAll() 会清掉点击计数，这里再兜一次，
-		// 免得「按 M 打开」的那一下在下一 tick 又把界面关上
+		// 打开界面时 KeyMapping.releaseAll() 会清掉点击计数，这里再兜一次
 		while (CuKeys.TIMELINE.consumeClick()) {
 		}
 	}
@@ -147,43 +128,13 @@ public final class TimelineScreen extends Screen {
 	@Override
 	public void tick() {
 		AudioEngine engine = AudioEngine.get();
-		long revision = engine.revision();
-		String currentId = engine.currentRequestId();
-		if (revision != lastRevision || !Objects.equals(currentId, lastCurrentId)) {
-			sync(true);
-		} else {
-			updateButtons();
+		if (engine.revision() != lastRevision || PlayHistory.revision() != lastHistoryRevision) {
+			sync();
 		}
-		if (dragging) {
-			// 拖到边缘自动滚动，长队列也能一路拖到底
-			if (lastMouseX > stripRight - 28) scroll = clampScroll(scroll + 10);
-			else if (lastMouseX < stripLeft + 28) scroll = clampScroll(scroll - 10);
-			dragTarget = targetIndexAt(lastMouseX);
-		}
-	}
-
-	/** 重新拉一次队列快照，重算布局；focus=true 时把当前曲目拉到视野中间 */
-	private void sync(boolean focus) {
-		AudioEngine engine = AudioEngine.get();
-		// 外部变化（别人点歌 / 插播 / 切歌）让索引失效时，取消正在进行的拖拽，
-		// 否则松手时会按旧下标去移动另一首歌
-		dragging = false;
-		panning = false;
-		dragFrom = -1;
-		dragTarget = -1;
-		this.tracks = engine.tracks();
-		this.lastRevision = engine.revision();
-		this.lastCurrentId = engine.currentRequestId();
-		layout();
-		clampScroll();
-		focusedIndex = indexOfPlaying();
-		if (focus) focusCurrent();
-		updateButtons();
 	}
 
 	@Override
 	public boolean isPauseScreen() {
-		// 只是看一眼队列，不要把单人游戏也暂停掉
 		return false;
 	}
 
@@ -194,19 +145,39 @@ public final class TimelineScreen extends Screen {
 		if (this.minecraft != null) this.minecraft.gui.setScreen(parent);
 	}
 
+	private void sync() {
+		AudioEngine engine = AudioEngine.get();
+		this.tracks = engine.tracks();
+		this.history = PlayHistory.snapshot();
+		this.lastRevision = engine.revision();
+		this.lastHistoryRevision = PlayHistory.revision();
+		layout();
+		clampScroll();
+	}
+
+	// ---------------------------------------------------------------- 交互
+
 	@Override
 	public boolean keyPressed(KeyEvent event) {
-		// 开关快捷键统一由 CuKeys.pollToggle 按「物理按下沿」处理：
-		// 这里再关一次的话，系统按键重复会把刚打开的界面立刻收起
-		if (event.key() == InputConstants.KEY_SPACE) {
-			AudioEngine.get().togglePause();
-			sync(false);
+		if (event.key() == GLFW.GLFW_KEY_DELETE && !selected.isEmpty()) {
+			deleteSelected();
 			return true;
 		}
 		return super.keyPressed(event);
 	}
 
-	// ---------------------------------------------------------------- 交互
+	private void deleteSelected() {
+		for (String key : new HashSet<>(selected)) {
+			String id = key.substring(2);
+			if (key.startsWith("q:")) {
+				AudioEngine.get().remove(id);
+			} else if (key.startsWith("h:")) {
+				PlayHistory.remove(id);
+			}
+		}
+		selected.clear();
+		sync();
+	}
 
 	@Override
 	public boolean mouseClicked(MouseButtonEvent event, boolean doubleClick) {
@@ -214,35 +185,54 @@ public final class TimelineScreen extends Screen {
 		if (event.button() != 0) return false;
 		double x = event.x();
 		double y = event.y();
-		if (x < stripLeft || x > stripRight || y < stripTop || y > stripBottom) return false;
 
-		int index = cardIndexAt(x, y);
-		if (index >= 0) {
-			if (inX(x, y, index)) {
-				AudioEngine.get().remove(tracks.get(index).requestId());
-				sync(true);
+		if (x >= stripLeft && x <= stripRight && y >= cardY && y <= cardY + CARD_H) {
+			int index = cardIndexAt(x);
+			if (index >= 0) {
+				String id = tracks.get(index).requestId();
+				if (inX(x, y, index)) {
+					AudioEngine.get().remove(id);
+					selected.remove("q:" + id);
+					sync();
+					return true;
+				}
+				if (doubleClick) {
+					copyLink(tracks.get(index));
+					return true;
+				}
+				select("q:" + id, event.hasControlDown());
 				return true;
 			}
-			dragging = true;
-			dragFrom = index;
-			dragTarget = index;
-			lastMouseX = x;
-			setFocused(null);
+			panning = true;
+			panStartX = x;
+			panStartScroll = scroll;
 			return true;
 		}
-		panning = true;
-		panStartX = x;
-		panStartScroll = scroll;
-		return true;
+
+		int row = historyIndexAt(y);
+		if (row >= 0 && x >= stripLeft && x <= stripRight) {
+			PlayHistory.Entry entry = history.get(row);
+			if (doubleClick) {
+				copyLink(entry);
+				return true;
+			}
+			select("h:" + entry.requestId(), event.hasControlDown());
+			return true;
+		}
+		return false;
+	}
+
+	private void select(String key, boolean additive) {
+		if (additive) {
+			if (!selected.add(key)) selected.remove(key);
+		} else {
+			selected.clear();
+			selected.add(key);
+		}
 	}
 
 	@Override
 	public boolean mouseDragged(MouseButtonEvent event, double deltaX, double deltaY) {
-		if (dragging) {
-			lastMouseX = event.x();
-			dragTarget = targetIndexAt(lastMouseX);
-			return true;
-		}
 		if (panning) {
 			scroll = clampScroll(panStartScroll - (int) (event.x() - panStartX));
 			return true;
@@ -252,22 +242,6 @@ public final class TimelineScreen extends Screen {
 
 	@Override
 	public boolean mouseReleased(MouseButtonEvent event) {
-		if (dragging) {
-			int from = dragFrom;
-			int to = dragTarget;
-			dragging = false;
-			dragFrom = -1;
-			dragTarget = -1;
-			if (from >= 0 && from < tracks.size() && to >= 0 && to != from) {
-				List<String> order = new ArrayList<>(tracks.size());
-				for (Track track : tracks) order.add(track.requestId());
-				String moved = order.remove(from);
-				order.add(Math.max(0, Math.min(to, order.size())), moved);
-				AudioEngine.get().reorder(order);
-			}
-			sync(true);
-			return true;
-		}
 		if (panning) {
 			panning = false;
 			return true;
@@ -277,109 +251,130 @@ public final class TimelineScreen extends Screen {
 
 	@Override
 	public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-		if (mouseX >= stripLeft && mouseX <= stripRight && mouseY >= stripTop && mouseY <= stripBottom) {
-			double amount = Math.abs(scrollX) > Math.abs(scrollY) ? scrollX : -scrollY;
-			scroll = clampScroll(scroll + (int) Math.round(amount * SCROLL_STEP));
+		double amount = Math.abs(scrollX) > Math.abs(scrollY) ? scrollX : -scrollY;
+		int delta = (int) Math.round(amount * SCROLL_STEP);
+		if (mouseY >= cardY && mouseY <= cardY + CARD_H) {
+			scroll = clampScroll(scroll + delta);
+			return true;
+		}
+		if (mouseY >= historyTop && mouseY <= historyBottom) {
+			historyScroll = Math.max(0, historyScroll - (int) Math.round(amount * 2));
+			historyScroll = Math.min(historyScroll, Math.max(0, history.size() - visibleHistoryRows()));
 			return true;
 		}
 		return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
 	}
 
-	@Override
-	public void mouseMoved(double mouseX, double mouseY) {
-		this.lastMouseX = mouseX;
+	// ---------------------------------------------------------------- 复制链接
+
+	private static String linkOf(String originalUrl, String songId, String fallback) {
+		if (originalUrl != null && !originalUrl.isBlank()) return originalUrl;
+		if (songId != null && songId.matches("\\d+")) {
+			return "https://music.163.com/#/song?id=" + songId;
+		}
+		return fallback == null ? "" : fallback;
+	}
+
+	private static void copyLink(Track track) {
+		copy(linkOf(track.originalUrl(), track.songId(), track.url()));
+	}
+
+	private static void copyLink(PlayHistory.Entry entry) {
+		copy(linkOf(entry.originalUrl(), entry.songId(), null));
+	}
+
+	private static void copy(String link) {
+		if (link.isEmpty()) return;
+		try {
+			Minecraft.getInstance().keyboardHandler.setClipboard(link);
+		} catch (Exception ignored) {
+		}
+		Component message = Component.literal("[点歌台] 已复制歌曲链接：").withStyle(ChatFormatting.AQUA)
+				.append(Component.literal(link).withStyle(ChatFormatting.GRAY));
+		try {
+			Minecraft.getInstance().gui.chatListener().handleSystemMessage(message, false);
+		} catch (Exception ignored) {
+		}
 	}
 
 	// ---------------------------------------------------------------- 绘制
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-		this.lastMouseX = mouseX;
-		hovered = cardIndexAt(mouseX, mouseY);
+		hovered = cardIndexAt(mouseX);
 		hoveredX = hovered >= 0 && inX(mouseX, mouseY, hovered) ? hovered : -1;
 
-		int panelTop = 8;
-		int panelBottom = this.height - 44;
-		graphics.fill(EDGE, panelTop, this.width - EDGE, panelBottom, PANEL_BG);
-		graphics.outline(EDGE, panelTop, this.width - EDGE, panelBottom, PANEL_EDGE);
+		graphics.fill(EDGE, 8, this.width - EDGE, this.height - 40, PANEL_BG);
+		graphics.outline(EDGE, 8, this.width - EDGE, this.height - 40, PANEL_EDGE);
 
 		super.extractRenderState(graphics, mouseX, mouseY, delta);
 
-		graphics.centeredText(this.font, this.title, this.width / 2, 16, WHITE);
-		graphics.centeredText(this.font,
-				Component.translatable("cu.timeline.hint", CuKeys.TIMELINE.getTranslatedKeyMessage()),
-				this.width / 2, 29, GRAY);
+		graphics.centeredText(this.font, this.title, this.width / 2, 14, WHITE);
 
-		graphics.enableScissor(stripLeft, stripTop, stripRight, stripBottom);
-		graphics.fill(stripLeft + 6, axisY, stripRight - 6, axisY + 1, AXIS);
-
+		// 播放时间轴
+		graphics.enableScissor(stripLeft, cardY, stripRight, cardY + CARD_H);
 		for (int i = 0; i < tracks.size(); i++) {
 			int x = cardX(i);
 			if (x + CARD_W < stripLeft - STEP || x > stripRight + STEP) continue;
-			Track track = tracks.get(i);
-			boolean current = track.playing();
-			int center = x + CARD_W / 2;
-			graphics.fill(center - (current ? 4 : 2), axisY - (current ? 4 : 2),
-					center + (current ? 4 : 2), axisY + (current ? 4 : 2), current ? ACCENT : DOT);
-
-			if (dragging && i == dragFrom) {
-				graphics.fill(x, cardY, x + CARD_W, cardY + CARD_H, CARD_HOLE);
-				graphics.outline(x, cardY, x + CARD_W, cardY + CARD_H, DIM);
-			} else {
-				drawCard(graphics, i, x, cardY, track, false);
-			}
-		}
-
-		if (dragging && dragTarget >= 0) {
-			int marker = cardX(dragTarget) - GAP / 2;
-			graphics.fill(marker - 1, cardY - 6, marker + 1, cardY + CARD_H + 6, DROP);
-			if (dragFrom >= 0 && dragFrom < tracks.size()) {
-				int floatX = (int) mouseX - CARD_W / 2;
-				drawCard(graphics, dragFrom, floatX, cardY - 10, tracks.get(dragFrom), true);
-			}
+			drawCard(graphics, i, x, cardY, tracks.get(i));
 		}
 		graphics.disableScissor();
-
-		AudioEngine engine = AudioEngine.get();
-		String state = engine.isPaused()
-				? Component.translatable("cu.timeline.paused").getString()
-				: focusedIndex >= 0
-				? Component.translatable("cu.timeline.playing").getString()
-				: Component.translatable("cu.timeline.idle").getString();
 		if (tracks.isEmpty()) {
 			graphics.centeredText(this.font, Component.translatable("cu.timeline.empty"),
-					this.width / 2, axisY - 14, DIM);
+					this.width / 2, cardY + CARD_H / 2 - 4, DIM);
 		}
-		graphics.centeredText(this.font,
-				Component.translatable("cu.timeline.status", tracks.size(), state),
-				this.width / 2, panelBottom - 14, GRAY);
+
+		// 历史区
+		graphics.text(this.font, Component.translatable("cu.timeline.history"), stripLeft, historyTop - 13, GRAY);
+		graphics.enableScissor(stripLeft, historyTop, stripRight, historyBottom);
+		if (history.isEmpty()) {
+			graphics.text(this.font, Component.translatable("cu.timeline.history.empty"),
+					stripLeft + 2, historyTop + 2, DIM);
+		}
+		int rows = visibleHistoryRows();
+		for (int i = 0; i < rows && historyScroll + i < history.size(); i++) {
+			int index = historyScroll + i;
+			drawHistoryRow(graphics, index, history.get(index), stripLeft, historyTop + i * HISTORY_ROW);
+		}
+		graphics.disableScissor();
 	}
 
-	private void drawCard(GuiGraphicsExtractor graphics, int index, int x, int y, Track track, boolean floating) {
+	private void drawCard(GuiGraphicsExtractor graphics, int index, int x, int y, Track track) {
 		boolean current = track.playing();
-		boolean hover = !floating && hovered == index;
-		int bg = floating ? CARD_FLOAT : current ? CARD_CURRENT : hover ? CARD_HOVER : CARD_BG;
+		String key = "q:" + track.requestId();
+		boolean marked = selected.contains(key);
+		boolean hover = hovered == index;
+		int bg = marked ? SELECTED : current ? CARD_CURRENT : hover ? CARD_HOVER : CARD_BG;
 		graphics.fill(x, y, x + CARD_W, y + CARD_H, bg);
-		graphics.fill(x, y, x + CARD_W, y + 2, current || floating ? ACCENT : PANEL_EDGE);
-		if (current && !floating && focusedIndex == index) {
-			graphics.outline(x - 1, y - 1, x + CARD_W + 1, y + CARD_H + 1, ACCENT);
-		} else {
-			graphics.outline(x, y, x + CARD_W, y + CARD_H, current ? ACCENT : PANEL_EDGE);
-		}
+		graphics.outline(x, y, x + CARD_W, y + CARD_H, marked ? BAR_FG : PANEL_EDGE);
+
+		String status = current
+				? tr("cu.timeline.playing")
+				: String.format("%02d · %s", index + 1, tr("cu.timeline.queued"));
+		graphics.text(this.font, ellipsize(status, CARD_W - X_SIZE - 20), x + 8, y + 6,
+				current ? WHITE : GRAY);
+		graphics.text(this.font, ellipsize(nullToDash(track.title()), CARD_W - 16), x + 8, y + 20, WHITE);
+		graphics.text(this.font, ellipsize(nullToDash(track.artist()), CARD_W - 16), x + 8, y + 33, GRAY);
+		graphics.text(this.font, ellipsize(tr("cu.timeline.by") + " " + nullToDash(track.requester()),
+				CARD_W - 16), x + 8, y + 46, GRAY);
 
 		AudioEngine engine = AudioEngine.get();
-		String status = current
-				? (engine.isPaused() ? tr("cu.timeline.paused") : tr("cu.timeline.playing"))
-				: String.format("%02d · %s", index + 1, tr("cu.timeline.queued"));
-		graphics.text(this.font, ellipsize(status, CARD_W - X_SIZE - 20), x + 8, y + 7,
-				current ? ACCENT : DIM);
-		graphics.text(this.font, ellipsize(nullToDash(track.title()), CARD_W - 16), x + 8, y + 21, WHITE);
-		graphics.text(this.font, ellipsize(nullToDash(track.artist()), CARD_W - 16), x + 8, y + 34, GRAY);
-
-		String footer = current
-				? formatTime(engine.currentTimeMs())
-				: tr("cu.timeline.by") + " " + nullToDash(track.requester());
-		graphics.text(this.font, ellipsize(footer, CARD_W - 16), x + 8, y + CARD_H - 13, DIM);
+		if (current) {
+			long elapsed = engine.currentTimeMs();
+			int barY = y + CARD_H - 17;
+			if (track.durationMs() > 0L) {
+				int barW = CARD_W - 16;
+				graphics.fill(x + 8, barY, x + 8 + barW, barY + 6, BAR_BG);
+				float ratio = Math.min(1f, Math.max(0f, (float) elapsed / (float) track.durationMs()));
+				graphics.fill(x + 8, barY, x + 8 + (int) (barW * ratio), barY + 6, BAR_FG);
+				graphics.text(this.font, formatTime(elapsed) + " / " + formatTime(track.durationMs()),
+						x + 8, y + CARD_H - 29, GRAY);
+			} else {
+				graphics.text(this.font, formatTime(elapsed), x + 8, y + CARD_H - 21, GRAY);
+			}
+		} else if (track.durationMs() > 0L) {
+			graphics.text(this.font, formatTime(track.durationMs()), x + 8, y + CARD_H - 21, DIM);
+		}
 
 		int bx = x + CARD_W - X_SIZE - 5;
 		int by = y + 5;
@@ -387,8 +382,24 @@ public final class TimelineScreen extends Screen {
 		graphics.centeredText(this.font, "×", bx + X_SIZE / 2, by + (X_SIZE - this.font.lineHeight) / 2, WHITE);
 	}
 
-	private boolean hoveringX(int index) {
-		return hoveredX == index && !dragging;
+	private void drawHistoryRow(GuiGraphicsExtractor graphics, int index, PlayHistory.Entry entry, int x, int y) {
+		String key = "h:" + entry.requestId();
+		if (selected.contains(key)) {
+			graphics.fill(x - 2, y - 1, stripRight, y + HISTORY_ROW - 1, SELECTED);
+		}
+		Component line = Component.literal(formatClock(entry.playedAt())).withStyle(ChatFormatting.GRAY)
+				.append(Component.literal("  " + nullToDash(entry.title())).withStyle(ChatFormatting.WHITE))
+				.append(Component.literal(" — " + nullToDash(entry.artist())).withStyle(ChatFormatting.GRAY))
+				.append(Component.literal("  · " + tr("cu.timeline.by") + " " + nullToDash(entry.requester()))
+						.withStyle(ChatFormatting.DARK_GRAY))
+				.append(Component.literal("  · " + statusLabel(entry.status()))
+						.withStyle(ChatFormatting.AQUA));
+		graphics.text(this.font, ellipsize(line.getString(), stripRight - x - 4), x + 2, y + 2,
+				selected.contains(key) ? WHITE : GRAY);
+	}
+
+	private static String statusLabel(String status) {
+		return "done".equals(status) ? tr("cu.timeline.done") : tr("cu.timeline.playing");
 	}
 
 	private static String tr(String key) {
@@ -411,21 +422,31 @@ public final class TimelineScreen extends Screen {
 		return String.format("%02d:%02d", seconds / 60L, seconds % 60L);
 	}
 
+	private static String formatClock(long epochMs) {
+		if (epochMs <= 0L) return "--:--";
+		java.time.LocalDateTime time = java.time.LocalDateTime.ofInstant(
+				java.time.Instant.ofEpochMilli(epochMs), java.time.ZoneId.systemDefault());
+		return String.format("%02d:%02d", time.getHour(), time.getMinute());
+	}
+
 	// ---------------------------------------------------------------- 布局 / 命中
 
 	private void layout() {
 		this.stripLeft = EDGE + 6;
 		this.stripRight = Math.max(stripLeft + 80, this.width - EDGE - 6);
-		int panelBottom = this.height - 44;
-		this.axisY = Math.max(52, Math.min(this.height / 2 + 4, panelBottom - CARD_H - 40));
-		this.cardY = this.axisY + 16;
-		this.stripTop = this.cardY - 34;
-		this.stripBottom = Math.min(panelBottom - 24, this.cardY + CARD_H + 12);
+		this.cardY = 34;
+		this.stripBottom = cardY + CARD_H + 6;
+		this.historyTop = stripBottom + 26;
+		this.historyBottom = Math.max(historyTop + HISTORY_ROW, this.height - 56);
 
 		int stripWidth = stripRight - stripLeft;
 		int content = tracks.isEmpty() ? 0 : PAD * 2 + tracks.size() * STEP - GAP;
 		this.baseX = stripLeft + Math.max(PAD, (stripWidth - content) / 2);
 		this.maxScroll = Math.max(0, content - stripWidth + PAD * 2);
+	}
+
+	private int visibleHistoryRows() {
+		return Math.max(1, (historyBottom - historyTop) / HISTORY_ROW);
 	}
 
 	private int cardX(int index) {
@@ -440,19 +461,19 @@ public final class TimelineScreen extends Screen {
 		return Math.max(0, Math.min(maxScroll, value));
 	}
 
-	private int targetIndexAt(double mouseX) {
-		if (tracks.isEmpty()) return -1;
-		int raw = (int) Math.round((mouseX - baseX + scroll - CARD_W / 2.0) / STEP);
-		return Math.max(0, Math.min(tracks.size() - 1, raw));
-	}
-
-	private int cardIndexAt(double mouseX, double mouseY) {
-		if (mouseX < stripLeft || mouseX > stripRight || mouseY < cardY || mouseY > cardY + CARD_H) return -1;
+	private int cardIndexAt(double mouseX) {
+		if (mouseX < stripLeft || mouseX > stripRight) return -1;
 		for (int i = 0; i < tracks.size(); i++) {
 			int x = cardX(i);
 			if (mouseX >= x && mouseX <= x + CARD_W) return i;
 		}
 		return -1;
+	}
+
+	private int historyIndexAt(double mouseY) {
+		if (mouseY < historyTop || mouseY > historyBottom) return -1;
+		int row = (int) ((mouseY - historyTop) / HISTORY_ROW) + historyScroll;
+		return row >= 0 && row < history.size() ? row : -1;
 	}
 
 	private boolean inX(double mouseX, double mouseY, int index) {
@@ -461,32 +482,7 @@ public final class TimelineScreen extends Screen {
 		return mouseX >= bx && mouseX <= bx + X_SIZE && mouseY >= by && mouseY <= by + X_SIZE;
 	}
 
-	private int indexOfPlaying() {
-		for (int i = 0; i < tracks.size(); i++) {
-			if (tracks.get(i).playing()) return i;
-		}
-		return -1;
-	}
-
-	/** 把正在播放的卡片拉到视野中间，同时更新视觉焦点 */
-	private void focusCurrent() {
-		focusedIndex = indexOfPlaying();
-		if (focusedIndex < 0) return;
-		int center = (stripLeft + stripRight) / 2;
-		scroll = clampScroll(baseX + focusedIndex * STEP + CARD_W / 2 - center);
-	}
-
-	private Boolean lastButtonPaused = null;
-
-	private void updateButtons() {
-		if (pauseButton == null) return;
-		AudioEngine engine = AudioEngine.get();
-		boolean paused = engine.isPaused();
-		if (!Objects.equals(lastButtonPaused, paused)) {
-			pauseButton.setMessage(Component.translatable(paused ? "cu.timeline.resume" : "cu.timeline.pause"));
-			lastButtonPaused = paused;
-		}
-		pauseButton.active = engine.isPlaying() || paused;
-		if (locateButton != null) locateButton.active = !tracks.isEmpty();
+	private boolean hoveringX(int index) {
+		return hoveredX == index;
 	}
 }

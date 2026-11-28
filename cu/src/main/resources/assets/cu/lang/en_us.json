@@ -4,17 +4,13 @@
   "key.cu.timeline": "Open / Close Song Timeline",
   "key.category.cu.timeline": "Cu · Music Queue",
 
-  "cu.timeline.title": "Playback Timeline",
-  "cu.timeline.hint": "%s to toggle · Drag to reorder · Click × to remove · Scroll to browse · Space to pause",
-  "cu.timeline.status": "%s tracks · %s",
-  "cu.timeline.playing": "▶ Now playing",
-  "cu.timeline.paused": "⏸ Paused",
-  "cu.timeline.idle": "Not playing",
+  "cu.timeline.title": "Music Queue",
+  "cu.timeline.playing": "Now playing",
   "cu.timeline.queued": "Queued",
   "cu.timeline.empty": "Queue is empty — request a song from the web page",
   "cu.timeline.by": "By",
-  "cu.timeline.pause": "Pause",
-  "cu.timeline.resume": "Resume",
-  "cu.timeline.locate": "Jump to current",
-  "cu.timeline.close": "Close"
+  "cu.timeline.close": "Close",
+  "cu.timeline.history": "Playback history",
+  "cu.timeline.history.empty": "No playback history yet",
+  "cu.timeline.done": "Finished"
 }

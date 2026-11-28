@@ -3,6 +3,7 @@ package a6a.dr.cu.audio;
 import a6a.dr.Cu;
 import a6a.dr.cu.CuConfig;
 import a6a.dr.cu.net.Packets;
+import a6a.dr.cu.timeline.PlayHistory;
 import javazoom.jl.decoder.Bitstream;
 import javazoom.jl.decoder.Decoder;
 import javazoom.jl.decoder.Header;
@@ -313,7 +314,9 @@ public final class AudioEngine {
 	}
 
 	private static Track trackOf(Job job, boolean playing) {
-		return new Track(job.requestId, job.title, job.artist, job.requester, job.broadcast, playing);
+		Packets.Play p = job.payload;
+		return new Track(job.requestId, job.url, job.title, job.artist, job.requester, job.broadcast,
+				playing, p.originalUrl(), p.songId(), p.durationMs(), job.startedAt);
 	}
 
 	public void enqueue(Packets.Play payload) {
@@ -504,6 +507,9 @@ public final class AudioEngine {
 				job.startedAt = System.currentTimeMillis();
 				mainThreadTasks.add(MusicDucker::duck);
 				report(job, STATE_PLAYING, "");
+				PlayHistory.add(new PlayHistory.Entry(job.requestId, job.title, job.artist, job.requester,
+						job.payload.originalUrl(), job.payload.songId(),
+						System.currentTimeMillis(), "playing"));
 				prefetchNext();
 				play(file, job);
 				if (!job.cancelled) report(job, STATE_DONE, "");
@@ -515,6 +521,7 @@ public final class AudioEngine {
 					report(job, STATE_FAILED, friendly(e));
 				}
 			} finally {
+				if (job.startedAt > 0L) PlayHistory.markDone(job.requestId);
 				current.compareAndSet(job, null);
 				bump();
 				cleanupPrefetch();
