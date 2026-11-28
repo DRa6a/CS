@@ -137,7 +137,7 @@
   }
 
   async function ensureAuth() {
-    if (!SI.state.token) { showAuthGate(); return; }
+    if (!SI.state.token) { showAuthGate(); authResolve('gate'); return; }
     try {
       var me = await SI.api('/api/me');
       var d = (me && me.data) || {};
@@ -146,6 +146,7 @@
       } else {
         SI.set({ token: '' });
         showAuthGate('登录已经过期，重新登录一下');
+        authResolve('gate');
       }
     } catch (e) {
       if (e.status === 401) {
@@ -155,6 +156,7 @@
         /* 网络问题先别清 token，恢复后刷新页面还能直接进 */
         showAuthGate('暂时连不上服务器，检查地址后再试');
       }
+      authResolve('gate');
     }
   }
 
@@ -258,8 +260,34 @@
     loaderEl.classList.add('done');
     setTimeout(function () { if (loaderEl) loaderEl.hidden = true; }, 320);
   }
+  /* 连接失败：留在加载层里给友好提示 + 重试，已缓存的页面和聊天都不清 */
+  function loaderFail(message, retry) {
+    if (!loaderEl) showLoader('连接失败', 55);
+    loaderEl.hidden = false;
+    loaderEl.classList.remove('done');
+    loaderEl.classList.add('failed');
+    var step = SI.qs('.boot-step', loaderEl), fill = SI.qs('.boot-fill', loaderEl);
+    var pct = SI.qs('.boot-pct', loaderEl);
+    if (step) step.textContent = '连接失败';
+    if (fill) fill.style.width = '55%';
+    if (pct) pct.textContent = '55%';
+    var box = SI.qs('.boot-error', loaderEl);
+    if (box) {
+      box.hidden = false;
+      box.innerHTML = '<p>' + SI.esc(message) + '</p>' +
+        '<button class="btn btn-primary" id="bootRetry">重试连接</button>';
+      var b = SI.qs('#bootRetry', box);
+      if (b) b.addEventListener('click', function () {
+        box.hidden = true;
+        loaderEl.classList.remove('failed');
+        showLoader('重新连接…', 55);
+        retry();
+      });
+    }
+  }
   SI.showLoader = showLoader;
   SI.hideLoader = hideLoader;
+  SI.loaderFail = loaderFail;
 
   /** 只切高亮，不重建外壳（重建会丢掉顶栏上已绑的事件） */
   function setActiveNav(page) {
@@ -703,17 +731,14 @@
       healthCheck();
     }, 160);
 
-    function healthCheck() {
-      SI.api('/api/health', { auth: false, etag: false }).then(function () {
-        ensureAuth();
-      }).catch(function () {
-        ensureAuth(); /* 5.3 会在这里补重试面板，已缓存的页面不清空 */
-      });
-    }
-
-    SI.authReady.then(function () {
+    var bootState = 'loading', autoRetryTimer = null;
+    function bootReady() {
+      if (bootState === 'ready') return;
+      bootState = 'ready';
+      if (autoRetryTimer) { clearInterval(autoRetryTimer); autoRetryTimer = null; }
       /* 3) 拉取最新数据 */
       showLoader('拉取最新数据…', 85);
+      setOfflineMode(false);
       SI.wsConnect();
       refreshHeader();
       loadSide();
@@ -727,6 +752,36 @@
       /* 4) 就绪 */
       showLoader('就绪', 100);
       setTimeout(hideLoader, 240);
+    }
+    function bootOffline() {
+      if (bootState === 'ready') return;
+      bootState = 'offline';
+      setOfflineMode(true);
+      /* 页面 init 由 authReady 触发并读缓存；侧栏缓存读取在 loadSide 里做 */
+      if (!autoRetryTimer) {
+        /* 服务器恢复后自动继续启动流程 */
+        autoRetryTimer = setInterval(function () {
+          if (bootState === 'offline') healthCheck();
+        }, 20000);
+      }
+    }
+    function healthCheck() {
+      SI.api('/api/health', { auth: false, etag: false }).then(function () {
+        if (bootState === 'offline') bootReady();
+        else ensureAuth();
+      }).catch(function () {
+        /* 不清缓存、不清页面：只留重试入口，已缓存内容继续可用 */
+        loaderFail('连不上服务器 ' + SI.apiBase() +
+          '。确认服务已启动、地址正确；已缓存的页面和聊天仍可查看。', healthCheck);
+        bootOffline();
+        authResolve('offline');
+      });
+    }
+
+    SI.authReady.then(function (mode) {
+      if (mode === 'gate') { hideLoader(); return; }      /* 登录门：收起加载层露出表单 */
+      if (mode === 'offline') { bootOffline(); return; }  /* 离线：保留重试面板 */
+      bootReady();
     });
     SI.on('web-player', function (s) {
       renderSideNow();
