@@ -6,7 +6,8 @@
 		"ChatComponentMixin",
 		"ChatScreenMixin",
 		"CommandSuggestionsMixin",
-		"GuiMessageLineMixin"
+		"GuiMessageLineMixin",
+		"PlayerTabOverlayMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

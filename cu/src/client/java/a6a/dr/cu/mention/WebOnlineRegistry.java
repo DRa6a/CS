@@ -14,19 +14,29 @@ import java.util.Set;
  */
 public final class WebOnlineRegistry {
 	private static final Set<String> NAMES = new LinkedHashSet<>();
+	private static volatile long version;
 
 	private WebOnlineRegistry() {
 	}
 
+	/** 名单变化计数，供 TAB 渲染缓存判断是否需要重算 */
+	public static long version() {
+		return version;
+	}
+
 	public static synchronized void update(List<String> names) {
 		NAMES.clear();
-		if (names == null) return;
+		if (names == null) {
+			version++;
+			return;
+		}
 		Set<String> seen = new LinkedHashSet<>();
 		for (String name : names) {
 			if (name == null || name.isBlank()) continue;
 			String trimmed = name.trim();
 			if (seen.add(trimmed.toLowerCase(Locale.ROOT))) NAMES.add(trimmed);
 		}
+		version++;
 	}
 
 	public static synchronized List<String> snapshot() {
@@ -43,5 +53,6 @@ public final class WebOnlineRegistry {
 
 	public static synchronized void clear() {
 		NAMES.clear();
+		version++;
 	}
 }
