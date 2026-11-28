@@ -142,7 +142,9 @@
     if (Date.now() < SI.cooldownUntil) { SI.toast('刚点过一首，等几秒再点～', 'warn'); return false; }
     try {
       var body = { id: Number(song.id) || 0, name: song.name || '', artist: song.artist || '',
-                url: song.url || '', target: target || 'self' };
+                url: song.url || '', target: target || 'self',
+                /* 时长给 Cu 画只读进度条；解析前的链接服务端会按 id 还原 */
+                duration: Number(song.duration) || 0 };
       /* 解析默认关闭：开启后才按 parseBase 决定 external / auto，否则跟随服务器 */
       body.source = SI.state.parseEnabled
         ? (SI.state.parseBase ? 'external' : 'auto')
