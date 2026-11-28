@@ -1006,6 +1006,14 @@
         SI.toast(this.checked ? '已开启自动刷新' : '已暂停自动刷新', this.checked ? 'ok' : 'warn');
       });
     }
+    var localCache = $('#localCacheToggle');
+    if (localCache) {
+      localCache.checked = SI.state.localCache !== false;
+      localCache.addEventListener('change', function () {
+        SI.set({ localCache: !!this.checked });
+        SI.toast(this.checked ? '本地缓存已开启' : '本地缓存已关闭', this.checked ? 'ok' : 'warn');
+      });
+    }
     var pageSize = $('#chatPageSize');
     if (pageSize) {
       pageSize.value = String(SI.state.chatPageSize || 20);
@@ -1021,6 +1029,12 @@
       SI.refreshAvatars();
       refreshConn();
       SI.toast('头像与封面缓存已刷新', 'ok');
+    });
+
+    var btnClearCache = $('#btnClearCache');
+    if (btnClearCache) btnClearCache.addEventListener('click', function () {
+      SI.clearSiteCache();
+      SI.toast('网页缓存已清除，登录信息保留', 'ok');
     });
 
     var btnLogout = $('#btnLogout');

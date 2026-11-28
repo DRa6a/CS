@@ -45,6 +45,7 @@
         <div class="divider"></div>
         <div class="row wrap" style="gap:8px">
           <button class="btn btn-sm btn-ghost" id="btnRefreshAvatars">刷新头像缓存</button>
+          <button class="btn btn-sm btn-ghost" id="btnClearCache">清除网页缓存</button>
           <button class="btn btn-sm btn-ghost" id="btnLogout">退出登录</button>
         </div>
       </section>
@@ -121,6 +122,7 @@
         <h3 class="card-title">外观与偏好</h3>
         <label class="toggle block" style="margin-top:14px"><input type="checkbox" id="themeToggle"><span class="track"></span><span>樱花日（浅色）</span></label>
         <label class="toggle block"><input type="checkbox" id="autoRefreshToggle"><span class="track"></span><span>自动刷新（聊天、播放状态）</span></label>
+        <label class="toggle block"><input type="checkbox" id="localCacheToggle"><span class="track"></span><span>本地缓存（聊天 / 页面 / 封面，默认开启）</span></label>
         <label for="chatPageSize" class="field-label" style="margin-top:16px">每次加载历史聊天</label>
         <select class="select" id="chatPageSize">
           <option value="10">10 条</option>

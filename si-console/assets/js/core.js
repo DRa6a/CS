@@ -30,6 +30,8 @@
     feedFilter: 'all',
     /* 历史聊天每页条数：10 / 20 / 50 / 100 */
     chatPageSize: 20,
+    /* 是否使用本地缓存（聊天 / 页面 / 封面），默认开启 */
+    localCache: true,
     /* 服务器启动时间：本地缓存的命名空间，重启后旧缓存自动失效 */
     serverStartedAt: 0,
     /* 点歌音源：server=跟随服务器(si.json 的 musicSource) / netease / external / auto */
@@ -147,6 +149,7 @@
       if (k && (/^si_.*_v1_/.test(k) || /^si_.*_v1$/.test(k))) keys.push(k);
     }
     keys.forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+    coverCache = {};
   };
 
   /* ------------------------------------------------------ errors */
