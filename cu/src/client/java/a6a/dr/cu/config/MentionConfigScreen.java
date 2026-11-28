@@ -12,7 +12,7 @@ import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 
 /**
- * 聊天 @ 增强设置：被 @ 时的高亮 / 闪烁 / 时长 / 颜色 / 提示音，以及聊天行里的 @ 头像。
+ * 聊天 @ 增强设置：被 @ 时的高亮 / 闪烁 / 时长 / 颜色 / 提示音。
  */
 public final class MentionConfigScreen extends Screen {
 	private static final int ROW = 24;
@@ -50,7 +50,7 @@ public final class MentionConfigScreen extends Screen {
 				CuConfig.MENTION_COLORS.toArray(new String[0]),
 				cfg.mentionHighlightColor, this::colorLabel, value -> cfg.mentionHighlightColor = value);
 
-		// 右列：提示音 / 头像
+		// 右列：提示音
 		y = 44;
 		ConfigRows.toggle(this::addRenderableWidget, rightX, y, COL_W, "提示音", cfg.mentionSound, "开", "关",
 				value -> cfg.mentionSound = value);
@@ -58,10 +58,6 @@ public final class MentionConfigScreen extends Screen {
 		ConfigRows.slider(this::addRenderableWidget, rightX, y, COL_W, "提示音音量", 0f, 1f,
 				cfg.mentionSoundVolume, v -> Math.round(v * 100) + "%",
 				value -> cfg.mentionSoundVolume = value);
-		y += ROW;
-		ConfigRows.cycle(this::addRenderableWidget, rightX, y, COL_W, "@ 头像",
-				CuConfig.AVATAR_MODES.toArray(new String[0]),
-				cfg.mentionAvatar, this::avatarLabel, value -> cfg.mentionAvatar = value);
 		y += ROW;
 
 		// 提示音 id：默认 cu:mention，资源包换掉 assets/cu/sounds.json 就能改
@@ -118,11 +114,4 @@ public final class MentionConfigScreen extends Screen {
 		};
 	}
 
-	private String avatarLabel(String mode) {
-		return switch (mode) {
-			case CuConfig.AVATAR_ALWAYS -> "总是显示";
-			case CuConfig.AVATAR_OFF -> "关闭";
-			default -> "跟随聊天头像模组";
-		};
-	}
 }

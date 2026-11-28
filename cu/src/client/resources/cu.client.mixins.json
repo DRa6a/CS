@@ -3,9 +3,7 @@
 	"package": "a6a.dr.cu.mixin",
 	"compatibilityLevel": "JAVA_25",
 	"client": [
-		"ChatAccessMixin",
 		"ChatComponentMixin",
-		"ChatHitboxMixin",
 		"ChatScreenMixin",
 		"CommandSuggestionsMixin",
 		"GuiMessageLineMixin"
