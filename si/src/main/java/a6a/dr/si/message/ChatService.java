@@ -17,6 +17,8 @@ public final class ChatService {
 	public static final int MAX_LENGTH = 120;
 	public static final String GAME = "game";
 	public static final String WEB = "web";
+	/** 点歌记录：只进网页聊天数据源，不再往游戏聊天里发一遍 */
+	public static final String SONG = "song";
 
 	public static final class Line {
 		public String id;
@@ -37,7 +39,7 @@ public final class ChatService {
 	/**
 	 * 追加一行。
 	 *
-	 * @param source {@link #GAME} 或 {@link #WEB}
+	 * @param source {@link #GAME}、{@link #WEB} 或 {@link #SONG}
 	 */
 	public synchronized Line add(String name, String text, String source) {
 		Line line = new Line();

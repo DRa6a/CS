@@ -1084,6 +1084,12 @@ public final class WebServer {
 		SiCore.requests().add(entry);
 		cooldowns.put(cooldownKey, now);
 
+		// 点歌也是聊天页能看到的信息：只写数据源，不往游戏聊天里再发一遍
+		String songText = ChatService.clean("点歌《" + title + "》 - " + artist);
+		SiCore.chat().add(session.name(), songText, ChatService.SONG);
+		SiCore.events().add(EventLog.REQUEST, session.name(), songText,
+				"title=" + title + ", artist=" + artist + ", target=" + (broadcast ? "全服" : targetName));
+
 		dispatch(targetUuid, requestId, url, title, artist, session.name(), broadcast);
 
 		JsonObject response = ok();

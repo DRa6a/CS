@@ -24,9 +24,11 @@ public final class EventLog {
 	public static final String QUIT = "quit";
 	public static final String DEATH = "death";
 	public static final String COMMAND = "command";
+	/** 点歌：detail 里带标题、歌手和目标 */
+	public static final String REQUEST = "request";
 
 	/** 支持的事件类型，顺序即文档里的顺序 */
-	public static final List<String> ALL = List.of(CHAT, WEB, JOIN, QUIT, DEATH, COMMAND);
+	public static final List<String> ALL = List.of(CHAT, WEB, JOIN, QUIT, DEATH, COMMAND, REQUEST);
 
 	public static final class Event {
 		public long id;
