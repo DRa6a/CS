@@ -709,7 +709,10 @@ public final class WebServer {
 		}
 		try {
 			String cookie = SiCore.netease().cookie(session.name());
-			List<MusicService.Song> songs = SiCore.music().search(keyword, 20, cookie);
+			// 默认匿名搜索；只有前端明确要 withCookie=true 时才带用户的网易云登录态。
+			// 解析服务只用于拿到歌曲信息后的取地址，不参与搜索。
+			boolean withCookie = "true".equalsIgnoreCase(queryParam(exchange, "withCookie"));
+			List<MusicService.Song> songs = SiCore.music().search(keyword, 20, withCookie ? cookie : null);
 			JsonObject body = ok();
 			body.add("songs", songsPayload(songs, cookie));
 			body.addProperty("neteaseBound", cookie != null);
