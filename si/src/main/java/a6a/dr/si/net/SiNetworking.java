@@ -33,7 +33,8 @@ public final class SiNetworking {
 			case 1 -> RequestLog.PLAYING;
 			case 2 -> RequestLog.DONE;
 			case 3 -> RequestLog.FAILED;
-			case 4 -> RequestLog.SKIPPED;
+			// 旧客户端的「被切掉」现在按播完处理，服务端不再保留 SKIPPED 终态
+			case 4 -> RequestLog.DONE;
 			default -> RequestLog.QUEUED;
 		};
 		// 带上是谁报的：全服播放时同一个请求会有多个客户端各自回报

@@ -340,6 +340,7 @@ public final class WebServer {
 			case "/api/liked" -> apiLiked(exchange);
 			case "/api/request" -> apiRequest(exchange);
 			case "/api/entries" -> apiEntries(exchange);
+			case "/api/playing" -> apiPlaying(exchange);
 			case "/api/message" -> apiMessage(exchange);
 			case "/api/chat" -> apiChat(exchange);
 			case "/api/events" -> apiEvents(exchange);
@@ -1070,6 +1071,32 @@ public final class WebServer {
 		body.add("entries", array);
 		body.addProperty("online", OnlineRegistry.size());
 		sendJsonCacheable(exchange, body);
+	}
+
+	/** 各客户端正在播放的歌曲：GET /api/playing */
+	private void apiPlaying(HttpExchange exchange) throws IOException {
+		SessionStore.Session session = session(exchange);
+		if (session == null) {
+			sendError(exchange, 401, "请先登录");
+			return;
+		}
+		List<RequestLog.PlayingClient> clients = SiCore.requests().playingClients();
+		JsonArray array = new JsonArray();
+		for (RequestLog.PlayingClient client : clients) {
+			JsonObject item = new JsonObject();
+			item.addProperty("uuid", client.uuid() == null ? "" : client.uuid().toString());
+			item.addProperty("requestId", client.requestId());
+			item.addProperty("title", client.title());
+			item.addProperty("artist", client.artist());
+			item.addProperty("requester", client.requester());
+			item.addProperty("at", client.at());
+			array.add(item);
+		}
+		JsonObject body = ok();
+		body.addProperty("count", clients.size());
+		body.addProperty("startedAt", SiCore.startedAt);
+		body.add("clients", array);
+		sendJson(exchange, 200, body);
 	}
 
 	// --------------------------------------------------------------- 消息

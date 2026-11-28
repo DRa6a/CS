@@ -22,10 +22,19 @@ public final class RequestLog {
 	public static final String PLAYING = "PLAYING";
 	public static final String DONE = "DONE";
 	public static final String FAILED = "FAILED";
-	/** 没播完就被切掉 / 被新歌打断 */
+	/**
+	 * 旧客户端报上来的「被切掉」。新协议不再保留这个终态（状态 4 映射为 {@link #DONE}），
+	 * 常量留着只为兼容还在用它的旧包，不会出现在对外的状态里。
+	 */
+	@Deprecated
 	public static final String SKIPPED = "SKIPPED";
 	/** 还在听的时候人走了，客户端不可能再回报状态，服务端自己落终态 */
 	public static final String OFFLINE = "OFFLINE";
+
+	/** 正在播放的客户端：一条记录对应一个 listener 的一条 PLAYING 回报 */
+	public record PlayingClient(UUID uuid, String requestId, String title, String artist,
+								String requester, long at) {
+	}
 
 	public static final class Entry {
 		public String id;
@@ -132,15 +141,15 @@ public final class RequestLog {
 		int playing = 0;
 		int queued = 0;
 		int failed = 0;
-		int skipped = 0;
-		int offline = 0;
 		int done = 0;
+		int offline = 0;
 		for (String state : entry.listeners.values()) {
 			switch (state) {
 				case PLAYING -> playing++;
 				case QUEUED -> queued++;
 				case FAILED -> failed++;
-				case SKIPPED -> skipped++;
+				// 旧包的 SKIPPED 直接算播完，不再作为终态展示
+				case SKIPPED -> done++;
 				case OFFLINE -> offline++;
 				default -> done++;
 			}
@@ -152,8 +161,6 @@ public final class RequestLog {
 			entry.state = QUEUED;
 		} else if (failed > 0) {
 			entry.state = FAILED;
-		} else if (skipped > 0) {
-			entry.state = SKIPPED;
 		} else if (offline > 0) {
 			// 人走了，但歌没播完：单独标出来，别混进「已播完」
 			entry.state = OFFLINE;
@@ -167,6 +174,19 @@ public final class RequestLog {
 		for (Entry entry : entries) {
 			if (result.size() >= limit) break;
 			result.add(entry);
+		}
+		return result;
+	}
+
+	/** 所有正在播放的客户端（全服点歌会有多个），扫描 listeners 里的 PLAYING 回报 */
+	public synchronized List<PlayingClient> playingClients() {
+		List<PlayingClient> result = new ArrayList<>();
+		for (Entry entry : entries) {
+			for (Map.Entry<UUID, String> listener : entry.listeners.entrySet()) {
+				if (!PLAYING.equals(listener.getValue())) continue;
+				result.add(new PlayingClient(listener.getKey(), entry.id, entry.title, entry.artist,
+						entry.player, entry.requestedAt));
+			}
 		}
 		return result;
 	}
