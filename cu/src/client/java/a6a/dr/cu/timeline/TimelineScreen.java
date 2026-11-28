@@ -60,6 +60,12 @@ public final class TimelineScreen extends Screen {
 	private final Screen parent;
 	private List<Track> tracks = List.of();
 	private List<PlayHistory.Entry> history = List.of();
+	/** 每帧都要画的文案/历史行，变化时才重建，避免 60fps 反复分配 Component */
+	private List<Component> historyLines = List.of();
+	private final String txtPlaying = tr("cu.timeline.playing");
+	private final String txtQueued = tr("cu.timeline.queued");
+	private final String txtBy = tr("cu.timeline.by");
+	private final String txtDone = tr("cu.timeline.done");
 	private long lastRevision = -1L;
 	private long lastHistoryRevision = -1L;
 
@@ -150,6 +156,9 @@ public final class TimelineScreen extends Screen {
 		this.tracks = engine.tracks();
 		this.history = PlayHistory.snapshot();
 		this.lastRevision = engine.revision();
+		if (this.lastHistoryRevision != PlayHistory.revision()) {
+			this.historyLines = this.history.stream().map(this::historyLine).toList();
+		}
 		this.lastHistoryRevision = PlayHistory.revision();
 		layout();
 		clampScroll();
@@ -349,13 +358,13 @@ public final class TimelineScreen extends Screen {
 		graphics.outline(x, y, x + CARD_W, y + CARD_H, marked ? BAR_FG : PANEL_EDGE);
 
 		String status = current
-				? tr("cu.timeline.playing")
-				: String.format("%02d · %s", index + 1, tr("cu.timeline.queued"));
+				? txtPlaying
+				: String.format("%02d · %s", index + 1, txtQueued);
 		graphics.text(this.font, ellipsize(status, CARD_W - X_SIZE - 20), x + 8, y + 6,
 				current ? WHITE : GRAY);
 		graphics.text(this.font, ellipsize(nullToDash(track.title()), CARD_W - 16), x + 8, y + 20, WHITE);
 		graphics.text(this.font, ellipsize(nullToDash(track.artist()), CARD_W - 16), x + 8, y + 33, GRAY);
-		graphics.text(this.font, ellipsize(tr("cu.timeline.by") + " " + nullToDash(track.requester()),
+		graphics.text(this.font, ellipsize(txtBy + " " + nullToDash(track.requester()),
 				CARD_W - 16), x + 8, y + 46, GRAY);
 
 		AudioEngine engine = AudioEngine.get();
@@ -387,19 +396,23 @@ public final class TimelineScreen extends Screen {
 		if (selected.contains(key)) {
 			graphics.fill(x - 2, y - 1, stripRight, y + HISTORY_ROW - 1, SELECTED);
 		}
-		Component line = Component.literal(formatClock(entry.playedAt())).withStyle(ChatFormatting.GRAY)
-				.append(Component.literal("  " + nullToDash(entry.title())).withStyle(ChatFormatting.WHITE))
-				.append(Component.literal(" — " + nullToDash(entry.artist())).withStyle(ChatFormatting.GRAY))
-				.append(Component.literal("  · " + tr("cu.timeline.by") + " " + nullToDash(entry.requester()))
-						.withStyle(ChatFormatting.DARK_GRAY))
-				.append(Component.literal("  · " + statusLabel(entry.status()))
-						.withStyle(ChatFormatting.AQUA));
+		Component line = index < historyLines.size() ? historyLines.get(index) : historyLine(entry);
 		graphics.text(this.font, ellipsize(line.getString(), stripRight - x - 4), x + 2, y + 2,
 				selected.contains(key) ? WHITE : GRAY);
 	}
 
-	private static String statusLabel(String status) {
-		return "done".equals(status) ? tr("cu.timeline.done") : tr("cu.timeline.playing");
+	private Component historyLine(PlayHistory.Entry entry) {
+		return Component.literal(formatClock(entry.playedAt())).withStyle(ChatFormatting.GRAY)
+				.append(Component.literal("  " + nullToDash(entry.title())).withStyle(ChatFormatting.WHITE))
+				.append(Component.literal(" — " + nullToDash(entry.artist())).withStyle(ChatFormatting.GRAY))
+				.append(Component.literal("  · " + txtBy + " " + nullToDash(entry.requester()))
+						.withStyle(ChatFormatting.DARK_GRAY))
+				.append(Component.literal("  · " + statusLabel(entry.status()))
+						.withStyle(ChatFormatting.AQUA));
+	}
+
+	private String statusLabel(String status) {
+		return "done".equals(status) ? txtDone : txtPlaying;
 	}
 
 	private static String tr(String key) {
