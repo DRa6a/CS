@@ -233,7 +233,12 @@
   var loaderEl = null;
   function showLoader(step, pct) {
     if (!loaderEl) {
-      loaderEl = document.createElement('div');
+      /* HTML 里预置了静态加载层，直接接管它，避免脚本到位后闪一下再重建 */
+      loaderEl = document.getElementById('bootStatic');
+      if (!loaderEl) {
+        loaderEl = document.createElement('div');
+        document.body.appendChild(loaderEl);
+      }
       loaderEl.id = 'bootLoader';
       loaderEl.className = 'boot-loader';
       loaderEl.innerHTML =
@@ -245,7 +250,6 @@
           '<div class="boot-step">正在准备…</div>' +
           '<div class="boot-error" hidden></div>' +
         '</div>';
-      document.body.appendChild(loaderEl);
     }
     loaderEl.hidden = false;
     loaderEl.classList.remove('done', 'failed');
