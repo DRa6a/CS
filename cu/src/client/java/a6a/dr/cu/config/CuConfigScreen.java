@@ -6,8 +6,12 @@ import a6a.dr.cu.audio.AudioEngine;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Cu 配置页：点歌模式、歌词、翻译、@ 补全、音量。
@@ -18,6 +22,8 @@ public final class CuConfigScreen extends Screen {
 	private static final int COL_W = 156;
 
 	private final Screen parent;
+	private EditBox listField;
+	private int listLabelY;
 
 	public CuConfigScreen(Screen parent) {
 		super(Component.literal("点歌台 · 设置"));
@@ -33,12 +39,20 @@ public final class CuConfigScreen extends Screen {
 		int y = 44;
 
 		// 左列
-		ConfigRows.toggle(this::addRenderableWidget, leftX, y, COL_W, "点歌模式", cfg.autoAccept,
-				"自动播放/切歌", "手动同意", value -> cfg.autoAccept = value);
+		ConfigRows.cycle(this::addRenderableWidget, leftX, y, COL_W, "接收方式",
+				CuConfig.RECEIVE_MODES.toArray(new String[0]),
+				cfg.receiveMode, this::receiveLabel, value -> cfg.receiveMode = value);
 		y += ROW;
 		ConfigRows.cycle(this::addRenderableWidget, leftX, y, COL_W, "新歌处理",
 				CuConfig.NEW_SONG_MODES.toArray(new String[0]),
 				cfg.onNewSong, this::newSongLabel, value -> cfg.onNewSong = value);
+		y += ROW;
+		this.listLabelY = y - 10;
+		this.listField = new EditBox(this.font, leftX, y, COL_W, 20, Component.literal("接收名单"));
+		this.listField.setMaxLength(256);
+		this.listField.setValue(String.join(", ", cfg.receiveList));
+		this.listField.setHint(Component.literal("玩家名，用逗号分隔").withStyle(ChatFormatting.DARK_GRAY));
+		addRenderableWidget(this.listField);
 		y += ROW;
 		ConfigRows.toggle(this::addRenderableWidget, leftX, y, COL_W, "歌词显示", cfg.lyricsEnabled, "开", "关",
 				value -> cfg.lyricsEnabled = value);
@@ -86,10 +100,19 @@ public final class CuConfigScreen extends Screen {
 		graphics.centeredText(this.font,
 				Component.literal("有人点歌时如何响应 · 歌词与聊天增强").withStyle(ChatFormatting.GRAY),
 				this.width / 2, 30, 0xFF9A9A9A);
+		graphics.text(this.font, Component.literal("接收名单（白/黑名单生效）"),
+				this.width / 2 - COL_W - 6, listLabelY, 0xFFAAAAAA);
 	}
 
 	@Override
 	public void onClose() {
+		if (this.listField != null) {
+			List<String> names = new ArrayList<>();
+			for (String part : this.listField.getValue().split("[,\\s，、]+")) {
+				if (!part.isBlank()) names.add(part.trim());
+			}
+			CuClient.config.receiveList = names;
+		}
 		CuClient.config.save();
 		if (this.minecraft != null) {
 			this.minecraft.setScreenAndShow(parent);
@@ -101,6 +124,16 @@ public final class CuConfigScreen extends Screen {
 			case CuConfig.POS_TOP -> "顶部";
 			case CuConfig.POS_CENTER -> "居中";
 			default -> "底部";
+		};
+	}
+
+	private String receiveLabel(String mode) {
+		return switch (mode == null ? "" : mode) {
+			case CuConfig.RECEIVE_MANUAL -> "手动确认";
+			case CuConfig.RECEIVE_OFF -> "不接收";
+			case CuConfig.RECEIVE_WHITELIST -> "只接收名单内玩家";
+			case CuConfig.RECEIVE_BLACKLIST -> "拒绝名单内玩家";
+			default -> "自动接收";
 		};
 	}
 

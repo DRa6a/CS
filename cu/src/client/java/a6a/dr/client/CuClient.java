@@ -34,20 +34,25 @@ public class CuClient implements ClientModInitializer {
 
 		// 收到播放请求
 		ClientPlayNetworking.registerGlobalReceiver(Packets.Play.TYPE, (payload, context) -> {
-			if (config.autoAccept) {
-				if (CuConfig.NEW_SONG_CUT.equals(config.onNewSong)) {
-					// 插播优先：停掉当前这首（会报「已切歌」），直接播新的
-					AudioEngine.get().replaceWith(payload);
-				} else {
-					// 播完本首再放：进队列
-					AudioEngine.get().enqueue(payload);
-				}
-				if (config.chatMessages) {
-					context.client().execute(() -> chatPlayNotice(payload));
-				}
-			} else {
+			String mode = config.receiveMode;
+			if (CuConfig.RECEIVE_OFF.equals(mode) || !config.allowsRequester(payload.requester())) {
+				// 不接收 / 名单不匹配：直接告诉服务端「已播完」，本地不播
+				reportDone(payload);
+				return;
+			}
+			if (CuConfig.RECEIVE_MANUAL.equals(mode)) {
 				// 手动同意：弹确认框（播放 / 切歌 / 拒绝）
 				context.client().execute(() -> PlayApproval.offer(payload, context.client().gui.screen()));
+				return;
+			}
+			// 自动接收（含白名单 / 黑名单中放行的请求）
+			if (CuConfig.NEW_SONG_CUT.equals(config.onNewSong)) {
+				AudioEngine.get().replaceWith(payload);
+			} else {
+				AudioEngine.get().enqueue(payload);
+			}
+			if (config.chatMessages) {
+				context.client().execute(() -> chatPlayNotice(payload));
 			}
 		});
 
@@ -91,6 +96,20 @@ public class CuClient implements ClientModInitializer {
 			PlayApproval.clear();
 			MentionState.clear();
 			LyricService.get().reset();
+		});
+	}
+
+	/** 拒绝 / 不接收的歌按「已播完」回报，避免服务端一直挂在排队中 */
+	public static void reportDone(Packets.Play payload) {
+		Minecraft client = Minecraft.getInstance();
+		client.execute(() -> {
+			try {
+				if (ClientPlayNetworking.canSend(Packets.Status.TYPE)) {
+					ClientPlayNetworking.send(new Packets.Status(
+							payload.requestId(), AudioEngine.STATE_DONE, ""));
+				}
+			} catch (Exception ignored) {
+			}
 		});
 	}
 

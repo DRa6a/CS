@@ -9,7 +9,11 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * 客户端配置：config/cu.json
@@ -34,8 +38,26 @@ public final class CuConfig {
 	/** 播放结束后是否自动播下一首 */
 	public boolean autoPlayNext = true;
 
-	/** true=有人点歌直接播放/切歌；false=弹窗手动同意 */
+	/** 兼容旧配置：true=有人点歌直接播放/切歌；false=弹窗手动同意。新配置以 receiveMode 为准 */
 	public boolean autoAccept = true;
+
+	/** 接收方式取值 */
+	public static final String RECEIVE_AUTO = "auto";
+	public static final String RECEIVE_MANUAL = "manual";
+	public static final String RECEIVE_OFF = "off";
+	public static final String RECEIVE_WHITELIST = "whitelist";
+	public static final String RECEIVE_BLACKLIST = "blacklist";
+	public static final List<String> RECEIVE_MODES = List.of(
+			RECEIVE_AUTO, RECEIVE_MANUAL, RECEIVE_OFF, RECEIVE_WHITELIST, RECEIVE_BLACKLIST);
+
+	/**
+	 * 接收方式：auto=自动接收，manual=手动确认，off=不接收，
+	 * whitelist=只接收名单内玩家，blacklist=拒绝名单内玩家。
+	 * 为 null 时由旧的 autoAccept 迁移而来。
+	 */
+	public String receiveMode = null;
+	/** 白名单 / 黑名单玩家名（比较时统一转小写） */
+	public List<String> receiveList = new ArrayList<>();
 
 	/** 新歌到来时的处理方式取值 */
 	public static final String NEW_SONG_QUEUE = "queue";
@@ -127,6 +149,20 @@ public final class CuConfig {
 	}
 
 	private void normalize() {
+		// 旧配置只有 autoAccept：false 等价于现在的「手动确认」
+		if (receiveMode == null || !RECEIVE_MODES.contains(receiveMode)) {
+			receiveMode = autoAccept ? RECEIVE_AUTO : RECEIVE_MANUAL;
+		}
+		if (receiveList == null) {
+			receiveList = new ArrayList<>();
+		} else {
+			Set<String> unique = new LinkedHashSet<>();
+			for (String name : receiveList) {
+				if (name == null || name.isBlank()) continue;
+				unique.add(name.trim());
+			}
+			receiveList = new ArrayList<>(unique);
+		}
 		volume = Math.max(0f, Math.min(1f, volume));
 		if (maxCacheMb < 32) maxCacheMb = 512;
 		if (downloadTimeoutSeconds < 5) downloadTimeoutSeconds = 20;
@@ -141,6 +177,26 @@ public final class CuConfig {
 			mentionHighlightColor = "gold";
 		}
 		if (mentionAvatar == null || !AVATAR_MODES.contains(mentionAvatar)) mentionAvatar = AVATAR_AUTO;
+	}
+
+	/** 名单模式按点歌人判断（忽略大小写）；非名单模式恒为 true */
+	public boolean allowsRequester(String requester) {
+		if (RECEIVE_WHITELIST.equals(receiveMode)) {
+			return containsName(requester);
+		}
+		if (RECEIVE_BLACKLIST.equals(receiveMode)) {
+			return !containsName(requester);
+		}
+		return true;
+	}
+
+	private boolean containsName(String requester) {
+		if (requester == null || receiveList == null) return false;
+		String needle = requester.toLowerCase(Locale.ROOT);
+		for (String name : receiveList) {
+			if (name != null && name.toLowerCase(Locale.ROOT).equals(needle)) return true;
+		}
+		return false;
 	}
 
 	public void save() {

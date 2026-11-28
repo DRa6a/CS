@@ -1,8 +1,8 @@
 package a6a.dr.cu.play;
 
+import a6a.dr.client.CuClient;
 import a6a.dr.cu.audio.AudioEngine;
 import a6a.dr.cu.net.Packets;
-import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
@@ -97,7 +97,7 @@ public final class PlayRequestScreen extends Screen {
 
 	/** 没在播时直接播；在播时打断当前 */
 	private void playNow() {
-		// replaceWith 会给被打断的那首报「已切歌」，网页上不会一直挂在「播放中」
+		// replaceWith 会把被打断的那首按「已播完」回报，网页上不会一直挂在「播放中」
 		AudioEngine.get().replaceWith(payload);
 		finish();
 	}
@@ -109,12 +109,8 @@ public final class PlayRequestScreen extends Screen {
 	}
 
 	private void reject() {
-		try {
-			if (ClientPlayNetworking.canSend(Packets.Status.TYPE)) {
-				ClientPlayNetworking.send(new Packets.Status(payload.requestId(), AudioEngine.STATE_FAILED, "对方未接受播放"));
-			}
-		} catch (Exception ignored) {
-		}
+		// 取消点歌按「已播完」回报；服务端不再有「被切掉」这一状态
+		CuClient.reportDone(payload);
 		finish();
 	}
 
