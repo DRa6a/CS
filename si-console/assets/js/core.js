@@ -592,9 +592,13 @@
     QUEUED:  { label: '排队中', cls: 'info' },
     PLAYING: { label: '播放中', cls: 'ok' },
     DONE:    { label: '已播完', cls: 'ok' },
-    SKIPPED: { label: '已切歌', cls: 'warn' },
     OFFLINE: { label: '已离线', cls: 'warn' },
     FAILED:  { label: '失败',   cls: 'danger' }
+  };
+  /* 旧数据里可能还有 SKIPPED：统一按「已播完」看，不再展示「被切掉」 */
+  SI.entryState = function (e) {
+    var s = String((e && e.state) || '');
+    return s === 'SKIPPED' ? 'DONE' : s;
   };
   SI.SONG_STATE = {
     OK:      { label: '可播放', cls: 'ok' },

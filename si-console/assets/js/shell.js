@@ -491,9 +491,9 @@
     {
       var entries = (d && d.entries) || [];
       serverCur = entries.filter(function (e) {
-        return e.state === 'PLAYING' || Number(e.playing) > 0;
+        return SI.entryState(e) === 'PLAYING' || Number(e.playing) > 0;
       }).sort(function (a, b) { return (b.requestedAt || 0) - (a.requestedAt || 0); })[0] || null;
-      var queue = entries.filter(function (e) { return e.state === 'QUEUED'; })
+      var queue = entries.filter(function (e) { return SI.entryState(e) === 'QUEUED'; })
         .sort(function (a, b) { return (a.requestedAt || 0) - (b.requestedAt || 0); });
 
       var sig = queue.map(function (e) { return e.id + '|' + e.title + '|' + (e.player || ''); }).join(',');
