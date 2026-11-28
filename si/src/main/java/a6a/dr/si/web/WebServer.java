@@ -81,6 +81,7 @@ public final class WebServer {
 
 	private final SiConfig config;
 	private final HttpServer http;
+	private final WsHub ws;
 	private final ExecutorService pool;
 	private final Map<String, byte[]> assets = new ConcurrentHashMap<>();
 	/** 预压好的 gzip 版本，省得每次请求现压 */
@@ -99,11 +100,26 @@ public final class WebServer {
 		this.config = config;
 		this.webSettings = new WebSettingsStore(SiConfig.file().getParent().resolve("si").resolve("web-settings.json"));
 		loadAssets();
-		InetSocketAddress address = new InetSocketAddress(InetAddress.getByName(config.bindAddress), config.port);
-		this.http = HttpServer.create(address, 128);
+		// HttpServer 绑在回环的随机端口，外层 WsHub 在配置的端口上转发：
+		// 普通请求交给 HttpServer，/ws 升级请求由 WsHub 自己处理，对外仍是一个端口。
+		InetSocketAddress internal = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
+		this.http = HttpServer.create(internal, 128);
 		this.pool = newExecutor();
 		this.http.setExecutor(pool);
 		this.http.createContext("/", this::handle);
+		this.http.createContext("/ws", exchange -> {
+			try {
+				byte[] text = "WebSocket upgrade required".getBytes(StandardCharsets.UTF_8);
+				exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+				exchange.sendResponseHeaders(426, text.length);
+				try (OutputStream out = exchange.getResponseBody()) {
+					out.write(text);
+				}
+			} finally {
+				exchange.close();
+			}
+		});
+		this.ws = new WsHub(wsSource(), config.bindAddress, config.port, this.http.getAddress());
 	}
 
 	/**
@@ -131,14 +147,66 @@ public final class WebServer {
 
 	public void start() {
 		http.start();
+		ws.start();
 	}
 
 	public void stop() {
+		ws.stop();
 		try {
 			http.stop(0);
 		} catch (Exception ignored) {
 		}
 		pool.shutdownNow();
+	}
+
+	/** 给 WsHub 的上下文：鉴权、Origin 校验、五份与 REST 完全同结构的快照 */
+	private WsHub.Source wsSource() {
+		return new WsHub.Source() {
+			@Override
+			public long startedAt() {
+				return SiCore.startedAt;
+			}
+
+			@Override
+			public SessionStore.Session authenticate(String token, String cookie) {
+				SessionStore.Session session = SiCore.sessions().get(cookie);
+				if (session != null) return session;
+				if (!config.tokenAuth) return null;
+				return SiCore.sessions().get(token);
+			}
+
+			@Override
+			public boolean originAllowed(String origin, String host) {
+				if (origin == null || origin.isBlank()) return true;
+				List<String> allowed = config.trustedOrigins == null ? List.of() : config.trustedOrigins;
+				for (String entry : allowed) {
+					if ("*".equals(entry)) return true;
+				}
+				if (allowed.isEmpty()) {
+					// 空列表：只放行同源（Host 头），不区分 http/https
+					String lower = origin.toLowerCase(Locale.ROOT);
+					String expected = host == null ? "" : host.toLowerCase(Locale.ROOT);
+					return lower.equals("http://" + expected) || lower.equals("https://" + expected);
+				}
+				for (String entry : allowed) {
+					if (entry.equalsIgnoreCase(origin)) return true;
+				}
+				return false;
+			}
+
+			@Override
+			public String snapshot(String kind, SessionStore.Session session) {
+				JsonObject body = switch (kind) {
+					case "entries" -> entriesPayload(session);
+					case "chat" -> chatPayload(session, 80, 0);
+					case "playing" -> playingPayload(session);
+					case "players" -> playersPayload(session);
+					case "events" -> eventsPayload(session, 100, 0, "");
+					default -> null;
+				};
+				return body == null ? null : GSON.toJson(body);
+			}
+		};
 	}
 
 	private void loadAssets() {
@@ -706,6 +774,11 @@ public final class WebServer {
 			sendError(exchange, 401, "请先登录");
 			return;
 		}
+		sendJsonCacheable(exchange, playersPayload(session));
+	}
+
+	/** 和 REST 完全同结构，WebSocket 的 players 快照直接复用 */
+	JsonObject playersPayload(SessionStore.Session session) {
 		JsonArray array = new JsonArray();
 		for (OnlineRegistry.Info info : OnlineRegistry.all()) {
 			JsonObject item = new JsonObject();
@@ -720,7 +793,7 @@ public final class WebServer {
 		/* 前端拿它决定「放给谁听」下拉框怎么显示：没人能收歌时不该让人以为点了就有效果 */
 		body.addProperty("online", OnlineRegistry.size());
 		body.addProperty("canHear", OnlineRegistry.countWithCu());
-		sendJsonCacheable(exchange, body);
+		return body;
 	}
 
 	/** 网页在线玩家（给客户端 TAB 列表用；客户端与网页同时在线时客户端优先） */
@@ -1122,6 +1195,10 @@ public final class WebServer {
 			sendError(exchange, 401, "请先登录");
 			return;
 		}
+		sendJsonCacheable(exchange, entriesPayload(session));
+	}
+
+	JsonObject entriesPayload(SessionStore.Session session) {
 		JsonArray array = new JsonArray();
 		for (RequestLog.Entry entry : SiCore.requests().recent(config.historySize)) {
 			String target = entry.target == null ? "" : entry.target;
@@ -1152,7 +1229,7 @@ public final class WebServer {
 		JsonObject body = ok();
 		body.add("entries", array);
 		body.addProperty("online", OnlineRegistry.size());
-		sendJsonCacheable(exchange, body);
+		return body;
 	}
 
 	/** 各客户端正在播放的歌曲：GET /api/playing */
@@ -1162,6 +1239,10 @@ public final class WebServer {
 			sendError(exchange, 401, "请先登录");
 			return;
 		}
+		sendJson(exchange, 200, playingPayload(session));
+	}
+
+	JsonObject playingPayload(SessionStore.Session session) {
 		List<RequestLog.PlayingClient> clients = SiCore.requests().playingClients();
 		JsonArray array = new JsonArray();
 		for (RequestLog.PlayingClient client : clients) {
@@ -1178,7 +1259,7 @@ public final class WebServer {
 		body.addProperty("count", clients.size());
 		body.addProperty("startedAt", SiCore.startedAt);
 		body.add("clients", array);
-		sendJson(exchange, 200, body);
+		return body;
 	}
 
 	// --------------------------------------------------------------- 消息
@@ -1273,6 +1354,10 @@ public final class WebServer {
 		}
 		int limit = intParam(exchange, "limit", 80, 1, 200);
 		long before = longParam(exchange, "before", 0);
+		sendJsonCacheable(exchange, chatPayload(session, limit, before));
+	}
+
+	JsonObject chatPayload(SessionStore.Session session, int limit, long before) {
 		/* 多取一条用来判断「还有没有更早的」，返回前再砍掉 */
 		List<ChatService.Line> slice = SiCore.chat().olderThan(limit + 1, before);
 		boolean hasMore = slice.size() > limit;
@@ -1294,7 +1379,7 @@ public final class WebServer {
 		body.add("messages", array);
 		body.addProperty("maxLength", ChatService.MAX_LENGTH);
 		body.addProperty("hasMore", hasMore);
-		sendJsonCacheable(exchange, body);
+		return body;
 	}
 
 	/**
@@ -1314,10 +1399,12 @@ public final class WebServer {
 		}
 		long since = longParam(exchange, "since", 0);
 		int limit = intParam(exchange, "limit", 100, 1, 400);
+		sendJsonCacheable(exchange, eventsPayload(session, limit, since, queryParam(exchange, "types")));
+	}
 
+	JsonObject eventsPayload(SessionStore.Session session, int limit, long since, String raw) {
 		Set<String> types = new LinkedHashSet<>();
-		String raw = queryParam(exchange, "types");
-		if (!raw.isBlank()) {
+		if (raw != null && !raw.isBlank()) {
 			for (String part : raw.split(",")) {
 				String value = part.trim().toLowerCase(Locale.ROOT);
 				if (!value.isEmpty()) types.add(value);
@@ -1348,7 +1435,7 @@ public final class WebServer {
 		body.addProperty("latest", log.latest());
 		body.addProperty("enabled", !log.types().isEmpty());
 		body.add("recorded", recorded);
-		sendJsonCacheable(exchange, body);
+		return body;
 	}
 
 	/** 必须在服务端线程执行 */
