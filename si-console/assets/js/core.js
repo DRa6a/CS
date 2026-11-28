@@ -30,6 +30,8 @@
     feedFilter: 'all',
     /* 历史聊天每页条数：10 / 20 / 50 / 100 */
     chatPageSize: 20,
+    /* 服务器启动时间：本地缓存的命名空间，重启后旧缓存自动失效 */
+    serverStartedAt: 0,
     /* 点歌音源：server=跟随服务器(si.json 的 musicSource) / netease / external / auto */
     musicSource: 'server'
   };
@@ -81,6 +83,60 @@
   SI.set = function (patch) { Object.assign(state, patch); SI.save(); };
   SI.reset = function () { Object.assign(state, DEFAULTS); SI.save(); };
   SI.apiBase = function () { return String(state.baseUrl || '').replace(/\/+$/, ''); };
+
+  /* ------------------------------------------------------ startedAt 命名空间缓存
+     服务器重启 → startedAt 变化 → 旧缓存的 key 不再命中，自动丢弃。
+     localCache 关闭时读写都跳过；清缓存不影响登录态。 */
+  function safeServer() {
+    return String(SI.apiBase() || 'server').replace(/[^a-z0-9]/gi, '_').slice(-40);
+  }
+  SI.currentStartedAt = function () {
+    return Number(state.serverStartedAt) || Number(state.server && state.server.startedAt) || 0;
+  };
+  SI.cacheKey = function (name) {
+    return 'si_' + name + '_v1_' + (SI.currentStartedAt() || 'na') + '_' + safeServer();
+  };
+  SI.cacheGet = function (name) {
+    if (state.localCache === false) return null;
+    try {
+      var raw = localStorage.getItem(SI.cacheKey(name));
+      if (!raw) return null;
+      var d = JSON.parse(raw);
+      if (!d || !d.startedAt || d.startedAt !== SI.currentStartedAt()) return null;
+      return d.data;
+    } catch (e) { return null; }
+  };
+  SI.cacheSet = function (name, data) {
+    if (state.localCache === false) return;
+    try {
+      localStorage.setItem(SI.cacheKey(name),
+        JSON.stringify({ startedAt: SI.currentStartedAt(), data: data }));
+    } catch (e) {}
+  };
+  SI.noteStartedAt = function (v) {
+    var n = Number(v) || 0;
+    if (!n || n === SI.currentStartedAt()) return;
+    var old = SI.currentStartedAt();
+    if (old && old !== n) {
+      for (var i = localStorage.length - 1; i >= 0; i--) {
+        var k = localStorage.key(i);
+        if (k && k.indexOf('_v1_' + old + '_') >= 0) {
+          try { localStorage.removeItem(k); } catch (e) {}
+        }
+      }
+    }
+    SI.set({ serverStartedAt: n });
+    SI.emit('server-restart', n);
+  };
+  /* 清掉所有带版本号的本地缓存（聊天 / 页面 / 历史 / 封面等），登录信息保留 */
+  SI.clearSiteCache = function () {
+    var keys = [];
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && (/^si_.*_v1_/.test(k) || /^si_.*_v1$/.test(k))) keys.push(k);
+    }
+    keys.forEach(function (k) { try { localStorage.removeItem(k); } catch (e) {} });
+  };
 
   /* ------------------------------------------------------ errors */
   function ApiError(status, message, data) {
@@ -158,6 +214,11 @@
       if (res.ok && method === 'GET') rememberBody(url, data);
       result = { ok: res.ok, data: data, status: res.status, ms: Math.round(performance.now() - started) };
     }
+
+    /* 任何接口带回 startedAt 都更新命名空间：服务器一重启，本地缓存立刻失效 */
+    var rd = result.data || {};
+    if (rd.server && rd.server.startedAt) SI.noteStartedAt(rd.server.startedAt);
+    else if (rd.startedAt) SI.noteStartedAt(rd.startedAt);
 
     requestLog.unshift({
       at: Date.now(), method: method, url: url, status: result.status,

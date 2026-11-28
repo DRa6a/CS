@@ -588,6 +588,10 @@
   var chatBuf = [], eventBuf = [], eventSeq = 0, feedSig = '';
   /* 上滑翻历史的状态 */
   var chatHasMore = false, chatOlderBusy = false, chatHistory = false;
+  /* 最近聊天页缓存：写入节流，别每来一条消息都落盘 */
+  var saveChatCache = SI.debounce(function () {
+    SI.cacheSet('chat_cache', { messages: chatBuf.slice(-60), hasMore: !!chatHasMore });
+  }, 900);
 
   function feedItems() {
     var filter = SI.state.feedFilter || 'all';
@@ -729,6 +733,7 @@
     if (!chatHistory) chatHasMore = !!d.hasMore;
     setFeedMore('');
     renderFeed();
+    saveChatCache();
   }
 
   function setFeedMore(text, busy) {
@@ -772,6 +777,7 @@
         /* 新内容加在上面，把滚动位置往下补回原处，画面不会跳 */
         host.scrollTop = host.scrollHeight - prevHeight + prevTop;
       }
+      saveChatCache();
       chatOlderBusy = false;
       setFeedMore('');
     } catch (e) {
@@ -805,6 +811,16 @@
     if (!$('#feedList')) return;
     /* 站内切页时容器是新的，缓存里的签名会让 renderFeed 以为「没变化」而不画 */
     feedSig = '';
+    /* 服务器启动时间没变就先用本地缓存渲染，联网结果回来后再校正 */
+    if (!chatBuf.length) {
+      var cachedChat = SI.cacheGet('chat_cache');
+      if (cachedChat && cachedChat.messages && cachedChat.messages.length) {
+        chatBuf = cachedChat.messages.slice().sort(byAt);
+        chatHasMore = !!cachedChat.hasMore;
+        chatHistory = false;
+        renderFeed(true);
+      }
+    }
     var input = $('#chatInput');
     var maxLen = 120;
     function count() {
