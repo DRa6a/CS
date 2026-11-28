@@ -423,18 +423,18 @@
 
     /* 同一首歌：只推进度，不重画 */
     var key = (useWeb ? 'web|' : 'srv|') + (song.name || '') + '|' + (song.artist || '') +
-      '|' + (useWeb ? (wp.error || '') : (serverCur.listeners || 0) + '|' + (serverCur.player || ''));
+      '|' + (useWeb ? (wp.error || '') : ((serverCur.mine ? 'me' : '') + '|' + (serverCur.player || '')));
     if (key === sideKey && SI.qs('.np-card', host)) {
       if (useWeb) updateSideProgress(wp);
       return;
     }
     sideKey = key;
 
-    var tag = useWeb ? '<span class="badge hot">本机播放</span>' : '<span class="badge ok">服务器播放中</span>';
+    /* 客户端播放：只说「客户端播放中」+ 谁点的；进度/时间只有本机网页播放才有 */
+    var tag = useWeb ? '<span class="badge hot">本机播放</span>' : '<span class="badge ok">客户端播放中</span>';
     var note = useWeb
       ? SI.esc(wp.error || wp.reason || wp.source || '')
-      : ((serverCur.listeners || 1) + ' 人在听 · ' +
-         (serverCur.mine ? '你点的' : SI.esc(serverCur.player || '有人') + ' 点的'));
+      : (serverCur.mine ? '你点的' : SI.esc(serverCur.player || serverCur.requester || '有人') + ' 点的');
 
     var html = '<div class="np-card">' +
       (useWeb ? '<button class="icon-btn np-close" id="sideDismiss" title="关掉本机播放" aria-label="关掉本机播放">✕</button>' : '') +
