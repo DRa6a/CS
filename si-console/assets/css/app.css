@@ -320,6 +320,16 @@ main.wrap { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; p
 .search-box > svg { position: absolute; left: 17px; top: 18px; width: 18px; height: 18px; color: var(--dim); pointer-events: none; }
 .search-box .btn { position: absolute; right: 7px; top: 7px; height: 40px; }
 
+/* 点歌页互斥 tab：同一容器切换，三块内容不同时展示 */
+.request-tabs {
+  display: flex; gap: 8px; margin-bottom: 20px; padding: 5px;
+  border-radius: 999px; background: var(--surface);
+  border: 1px solid var(--line); width: fit-content; max-width: 100%;
+  overflow-x: auto; box-shadow: var(--glass-hi);
+}
+.request-tabs .chip { border-color: transparent; background: transparent; }
+.tab-content > .section:first-child { margin-top: 0; }
+
 /* 点歌面板下方的常驻说明：解释「点了之后声音会去哪」 */
 .hint-line {
   margin-top: 14px; padding: 10px 14px; border-radius: 12px;

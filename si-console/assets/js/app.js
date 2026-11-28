@@ -285,8 +285,27 @@
   }
   SI.renderRequestHint = renderRequestHint;
 
+  function activateRequestTab(name) {
+    $$('#requestTabs [data-tab]').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.tab === name);
+    });
+    $$('.tab-content').forEach(function (p) {
+      p.classList.toggle('hidden', p.dataset.content !== name);
+    });
+    try { localStorage.setItem('si_request_tab_v1', name); } catch (e) {}
+  }
+
   async function initRequest() {
     var input = $('#searchInput'), results = $('#searchResults');
+    /* 三块内容互斥切换，DOM 不重建：搜索词、收藏分页、歌单列表都不会丢 */
+    var tabs = $('#requestTabs');
+    if (tabs) tabs.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-tab]') : null;
+      if (b) activateRequestTab(b.dataset.tab);
+    });
+    var savedTab = '';
+    try { savedTab = localStorage.getItem('si_request_tab_v1') || ''; } catch (e) {}
+    if (savedTab) activateRequestTab(savedTab);
     SI.onScoped('targets', renderRequestHint);
     SI.fillTargets($('#requestTarget'));
     /* 谁在线是会变的：定期重算下拉框和说明，但别在用户正拉着下拉框时重建 DOM */
@@ -343,7 +362,7 @@
     input.addEventListener('keydown', function (e) { if (e.key === 'Enter') doSearch(input.value); });
     input.addEventListener('input', SI.debounce(function () { if (input.value.trim()) doSearch(input.value); }, 480));
     var fromUrl = SI.param('q');
-    if (fromUrl) { input.value = fromUrl; doSearch(fromUrl); }
+    if (fromUrl) { activateRequestTab('search'); input.value = fromUrl; doSearch(fromUrl); }
 
     /* 我喜欢的音乐：服务端分页，每页 10 首、双列排布，
        不再一次把上百首铺成一整屏；上一页 / 下一页由 offset 驱动。 */

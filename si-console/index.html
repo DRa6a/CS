@@ -28,6 +28,13 @@
     <h1>点歌</h1>
   </div>
 
+  <div class="request-tabs" id="requestTabs">
+    <button class="chip active" data-tab="search">搜索音乐</button>
+    <button class="chip" data-tab="liked">我喜欢的</button>
+    <button class="chip" data-tab="playlist">歌单</button>
+  </div>
+
+  <div class="tab-content" data-content="search">
   <section class="card solid">
     <div class="search-box">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
@@ -63,6 +70,7 @@
       <div class="empty"><span class="big">♫</span>输入歌名或歌手开始搜索</div>
     </div>
   </section>
+  </div><!-- /搜索 tab -->
 
   <section class="section">
     <details class="accordion">
@@ -77,6 +85,7 @@
     </details>
   </section>
 
+  <div class="tab-content hidden" data-content="liked">
   <section class="section" id="likedSection">
     <div class="section-head">
       <h2>我喜欢的音乐</h2>
@@ -92,7 +101,9 @@
       <div class="pager" id="likedPager"></div>
     </div>
   </section>
+  </div><!-- /我喜欢的 tab -->
 
+  <div class="tab-content hidden" data-content="playlist">
   <section class="section">
     <div class="section-head"><h2>打开歌单</h2></div>
     <div class="row wrap" style="gap:10px;margin-bottom:16px">
@@ -102,6 +113,7 @@
     </div>
     <div class="grid g4" id="playlistGrid"></div>
   </section>
+  </div><!-- /歌单 tab -->
 </main>
 
 <nav class="bottom-nav" id="bottomNav"></nav>
