@@ -48,6 +48,17 @@
     return m;
   }
   SI.friendly = friendly;
+
+  /* 发聊天：内部保留 target 参数，服务端私聊能力仍在，只是网页 UI 不再暴露目标下拉。
+     网页一律发全服；脚本/调试仍可通过 SI.sendChatMessage(text, target) 指定目标。 */
+  async function sendChatMessage(text, target) {
+    var body = { target: target || '__all__', text: String(text || '').trim() };
+    if (!body.text) return false;
+    await SI.api('/api/message', { method: 'POST', body: body });
+    return true;
+  }
+  SI.sendChatMessage = sendChatMessage;
+
   var OFFLINE_RE = /不在线|离线|不在服务器里|没有安装 Cu|Cu 模组|没有能收歌/;
 
   /* 服务端用 code 说清「为什么没点成」，前端不靠猜中文文案。
@@ -616,7 +627,6 @@
     }
     if (input) input.addEventListener('input', count);
     count();
-    SI.fillTargets($('#chatTarget'), 'chat');
 
     var filter = $('#feedFilter');
     if (filter) {
@@ -634,7 +644,8 @@
       if (!text) return;
       var btn = $('#btnSend'); busy(btn, true, '发送中…');
       try {
-        await SI.api('/api/message', { method: 'POST', body: { target: targetValue('#chatTarget'), text: text } });
+        /* 网页聊天统一发全服；私聊目标只在内部函数里保留，UI 不暴露 */
+        await sendChatMessage(text);
         input.value = '';
         count();
         await loadChat();
