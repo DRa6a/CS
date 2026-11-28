@@ -563,6 +563,23 @@ main.wrap { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; p
 .chat-compose .input { flex: 1; }
 .chat-compose .small { flex: none; white-space: nowrap; }
 
+/* @ 补全浮层：光标处插入「@名字 」，网页在线玩家额外标注 */
+.mention-popup {
+  position: fixed; z-index: 75; width: 250px; max-height: 220px;
+  overflow-y: auto; padding: 6px;
+  background: var(--bg-soft); border: 1px solid var(--line);
+  border-radius: 14px; box-shadow: var(--shadow), var(--glass-hi);
+  backdrop-filter: var(--glass-blur);
+}
+.mention-popup[hidden] { display: none; }
+.mp-item {
+  display: flex; align-items: center; gap: 8px;
+  padding: 7px 9px; border-radius: 10px; cursor: pointer; font-size: 12.5px;
+  transition: background .14s;
+}
+.mp-item:hover, .mp-item.active { background: var(--surface-2); }
+.mp-item .badge { padding: 2px 7px; font-size: 10px; }
+
 /* -------------------------------------------------- 统计 / 杂项 */
 .stat { padding: 18px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-hi); }
 .stat .num { font-size: 26px; font-weight: 800; letter-spacing: -.03em; }

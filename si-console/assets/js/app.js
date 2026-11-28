@@ -421,6 +421,121 @@
     loadPlaylists('').catch(function (e) { setHTML('#playlistGrid', empty(friendly(e), '', '!')); });
   }
 
+  /* ------------------------------------------------------ @ 补全浮层（零依赖）
+     候选 = 游戏内在线玩家 + 网页在线玩家（后者标注「网页」，重名时以客户端为准）。
+     输入 @ 后弹出，↑↓ / Tab / Enter 选中，鼠标点击也行；插入点固定在光标处并补一个空格。 */
+  function attachMention(input) {
+    var api = {
+      refresh: function () { return Promise.resolve(); },
+      isOpen: function () { return false; },
+      close: function () {}
+    };
+    if (!input) return api;
+    var popup = document.createElement('div');
+    popup.className = 'mention-popup';
+    popup.hidden = true;
+    document.body.appendChild(popup);
+
+    var list = [], hits = [], active = 0, atStart = -1;
+
+    api.refresh = function () {
+      return Promise.all([
+        SI.api('/api/players').catch(function () { return null; }),
+        SI.api('/api/webplayers').catch(function () { return null; })
+      ]).then(function (rs) {
+        var map = {};
+        var game = (rs[0] && rs[0].data && rs[0].data.players) || [];
+        var web = (rs[1] && rs[1].data && rs[1].data.players) || [];
+        game.forEach(function (p) {
+          if (p && p.name) map[p.name] = { name: p.name, web: false };
+        });
+        web.forEach(function (p) {
+          if (p && p.name && !map[p.name]) map[p.name] = { name: p.name, web: true };
+        });
+        list = Object.keys(map).map(function (k) { return map[k]; });
+      });
+    };
+    api.close = function () { popup.hidden = true; };
+    api.isOpen = function () { return !popup.hidden; };
+
+    function place() {
+      var r = input.getBoundingClientRect();
+      var w = 250, h = popup.offsetHeight || 180;
+      popup.style.left = Math.max(8, Math.min(r.left, window.innerWidth - w - 8)) + 'px';
+      popup.style.top = Math.max(8, r.top - h - 8) + 'px';
+    }
+    function mark() {
+      $$('.mp-item', popup).forEach(function (el, i) { el.classList.toggle('active', i === active); });
+      var cur = $('.mp-item.active', popup);
+      if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+    }
+    function render() {
+      var q = (popup.dataset.q || '').toLowerCase();
+      hits = list.filter(function (p) {
+        return !q || String(p.name).toLowerCase().indexOf(q) >= 0;
+      }).slice(0, 8);
+      if (!hits.length) { popup.hidden = true; return; }
+      if (active >= hits.length) active = 0;
+      popup.innerHTML = hits.map(function (p, i) {
+        return '<div class="mp-item' + (i === active ? ' active' : '') + '" data-mi="' + i + '">' +
+          '<span class="avatar" style="width:22px;height:22px;font-size:10px">' +
+          esc(SI.initial(p.name)) + '</span><span class="grow">' + esc(p.name) + '</span>' +
+          (p.web ? '<span class="badge info">网页</span>' : '') + '</div>';
+      }).join('');
+      place();
+      popup.hidden = false;
+    }
+    function update() {
+      var pos = input.selectionStart;
+      var before = input.value.slice(0, pos);
+      var m = before.match(/(^|[\s(（])@([^\s@()（）]*)$/);
+      if (!m) { popup.hidden = true; return; }
+      atStart = pos - m[2].length - 1;
+      popup.dataset.q = m[2];
+      active = 0;
+      render();
+    }
+    function pick(i) {
+      var p = hits[i];
+      if (!p) return;
+      var pos = input.selectionStart;
+      var v = input.value.slice(0, atStart) + '@' + p.name + ' ' + input.value.slice(pos);
+      input.value = v;
+      var caret = Math.min(atStart + p.name.length + 2, input.value.length);
+      try { input.setSelectionRange(caret, caret); } catch (e) {}
+      popup.hidden = true;
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      input.focus();
+    }
+
+    input.addEventListener('input', update);
+    input.addEventListener('click', update);
+    input.addEventListener('keyup', function (e) {
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'Home' || e.key === 'End') update();
+    });
+    input.addEventListener('keydown', function (e) {
+      if (popup.hidden) return;
+      if (e.key === 'ArrowDown') {
+        e.preventDefault(); e.stopImmediatePropagation();
+        active = (active + 1) % (hits.length || 1); mark();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault(); e.stopImmediatePropagation();
+        active = (active - 1 + (hits.length || 1)) % (hits.length || 1); mark();
+      } else if (e.key === 'Tab' || e.key === 'Enter') {
+        e.preventDefault(); e.stopImmediatePropagation(); pick(active);
+      } else if (e.key === 'Escape') {
+        e.preventDefault(); e.stopImmediatePropagation(); popup.hidden = true;
+      }
+    });
+    popup.addEventListener('mousedown', function (e) {
+      var it = e.target.closest ? e.target.closest('[data-mi]') : null;
+      if (it) { e.preventDefault(); pick(Number(it.dataset.mi)); }
+    });
+    input.addEventListener('blur', function () { setTimeout(function () { popup.hidden = true; }, 180); });
+    window.addEventListener('resize', function () { if (!popup.hidden) place(); });
+    return api;
+  }
+
   /* ============================================================
      聊天板块：游戏内对话 + 服务器动静，合并成一条时间线
      两个接口的数据按时间戳归并，不再左右分栏。
@@ -628,6 +743,11 @@
     if (input) input.addEventListener('input', count);
     count();
 
+    /* @ 补全：候选进页面时拉一次，之后 WS 推来在线玩家列表时再刷新 */
+    var mention = attachMention(input);
+    mention.refresh().catch(function () {});
+    SI.onScoped('ws:players', function () { mention.refresh().catch(function () {}); });
+
     var filter = $('#feedFilter');
     if (filter) {
       filter.value = SI.state.feedFilter || 'all';
@@ -655,6 +775,8 @@
     }
     if ($('#btnSend')) $('#btnSend').addEventListener('click', send);
     if (input) input.addEventListener('keydown', function (e) {
+      /* @ 浮层打开时，Enter 是「选中候选」而不是「发送消息」 */
+      if (mention.isOpen()) return;
       if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); }
     });
     if ($('#btnRefreshFeed')) $('#btnRefreshFeed').addEventListener('click', function () {
