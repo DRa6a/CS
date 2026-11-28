@@ -23,7 +23,7 @@ git clone https://github.com/DRa6a/CS.git
 
 两个 Fabric 模组：**Si** 跑在服务端（内置网页 + 账号 + 推送），**Cu** 跑在客户端（收请求、下载、解码、播放）。
 
-> **1.1.0 主要变化**
+> **2.0.0 主要变化**
 >
 > - 网页聊天支持 @ 补全、MC 颜色码渲染/右键染色、分页历史与本地缓存；点歌记录进入聊天时间线。
 > - 同端口 `/ws` 实时通道替代纯轮询（保留轮询降级）；缓存统一按服务器启动时间戳失效。
@@ -66,13 +66,13 @@ git clone https://github.com/DRa6a/CS.git
 ## 二、安装
 
 ### 服务端
-1. `si-1.1.0.jar` 放进 `mods/`
+1. `si-2.0.0.jar` 放进 `mods/`
 2. 启动一次生成 `config/si.json`，改端口 / `displayUrl`
 3. **放行端口**（默认 8765，云服务器要开安全组）
 4. 日志出现 `[Si] 点歌台已启动：http://…:8765` 即成功
 
 ### 客户端
-1. `cu-1.1.0.jar` 放进 `mods/`（MP3 解码库已打进 jar）
+1. `cu-2.0.0.jar` 放进 `mods/`（MP3 解码库已打进 jar）
 2. 进服后按聊天栏提示设置密码
 
 ---
@@ -490,8 +490,8 @@ Pages 开法：仓库 Settings → Pages → Source 选 `Deploy from a branch`�
 ## 九、构建
 
 ```bash
-cd si && ./gradlew build     # si/build/libs/si-1.1.0.jar
-cd cu && ./gradlew build     # cu/build/libs/cu-1.1.0.jar
+cd si && ./gradlew build     # si/build/libs/si-2.0.0.jar
+cd cu && ./gradlew build     # cu/build/libs/cu-2.0.0.jar
 ```
 
 需要 Gradle 9.8+（Loom 1.19 要求）。调试：`./gradlew runServer` / `./gradlew runClient`。
