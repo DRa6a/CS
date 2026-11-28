@@ -536,6 +536,42 @@
     return api;
   }
 
+  /* ------------------------------------------------------ 右键染色（零依赖）
+     选中输入框文字后右键 → 选颜色 → 包成 §x…§r 写回；色码原样发游戏也能显示。 */
+  var colorPanel = null, colorPick = null;
+  function closeColorPanel() {
+    if (colorPanel) colorPanel.hidden = true;
+    colorPick = null;
+  }
+  function showColorPanel(x, y, pick) {
+    if (!colorPanel) {
+      colorPanel = document.createElement('div');
+      colorPanel.className = 'mc-color-panel';
+      colorPanel.hidden = true;
+      document.body.appendChild(colorPanel);
+      colorPanel.addEventListener('mousedown', function (e) {
+        var b = e.target.closest ? e.target.closest('[data-mc]') : null;
+        if (!b) return;
+        e.preventDefault();
+        var fn = colorPick;
+        closeColorPanel();
+        if (fn) fn(b.dataset.mc);
+      });
+      document.addEventListener('mousedown', function (e) {
+        if (colorPanel && !colorPanel.hidden && !colorPanel.contains(e.target)) closeColorPanel();
+      });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeColorPanel(); });
+    }
+    colorPick = pick;
+    colorPanel.innerHTML = Object.keys(SI.MC_COLORS).map(function (c) {
+      return '<button class="mc-swatch" data-mc="' + c + '" title="颜色 ' + c +
+        '" style="background:' + SI.MC_COLORS[c] + '"></button>';
+    }).join('') + '<div class="mc-hint">选中文字后右键可染色，游戏内同样显示</div>';
+    colorPanel.style.left = Math.max(8, Math.min(x, window.innerWidth - 240)) + 'px';
+    colorPanel.style.top = Math.max(8, Math.min(y, window.innerHeight - 150)) + 'px';
+    colorPanel.hidden = false;
+  }
+
   /* ============================================================
      聊天板块：游戏内对话 + 服务器动静，合并成一条时间线
      两个接口的数据按时间戳归并，不再左右分栏。
@@ -627,7 +663,7 @@
             '<div class="body"><div class="who">' + esc(m.name) +
               (m.source === 'web' ? ' ' + badge('网页', 'info') : '') +
               ' · ' + esc(SI.fmtTime(m.at)) + '</div>' +
-            '<div class="bubble">' + esc(m.text) + '</div></div></div>';
+            '<div class="bubble">' + SI.mcText(m.text) + '</div></div></div>';
         }
       } else {
         var e = it.ev;
@@ -775,6 +811,20 @@
     var mention = attachMention(input);
     mention.refresh().catch(function () {});
     SI.onScoped('ws:players', function () { mention.refresh().catch(function () {}); });
+
+    if (input) input.addEventListener('contextmenu', function (e) {
+      var a = input.selectionStart, b = input.selectionEnd;
+      if (a == null || b == null || a === b) return; /* 没选中文字时保留浏览器默认菜单 */
+      var sel = input.value.slice(a, b);
+      e.preventDefault();
+      showColorPanel(e.clientX, e.clientY, function (code) {
+        input.value = input.value.slice(0, a) + '§' + code + sel + '§r' + input.value.slice(b);
+        var caret = Math.min(a + sel.length + 4, input.value.length);
+        try { input.setSelectionRange(caret, caret); } catch (err) {}
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        input.focus();
+      });
+    });
 
     var filter = $('#feedFilter');
     if (filter) {

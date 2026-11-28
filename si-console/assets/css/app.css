@@ -592,6 +592,24 @@ main.wrap { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; p
 .mp-item:hover, .mp-item.active { background: var(--surface-2); }
 .mp-item .badge { padding: 2px 7px; font-size: 10px; }
 
+/* 右键染色面板：16 个 MC 色码 */
+.mc-color-panel {
+  position: fixed; z-index: 76; padding: 10px;
+  display: grid; grid-template-columns: repeat(8, 24px); gap: 6px;
+  background: var(--bg-soft); border: 1px solid var(--line);
+  border-radius: 14px; box-shadow: var(--shadow), var(--glass-hi);
+  backdrop-filter: var(--glass-blur);
+}
+.mc-color-panel[hidden] { display: none; }
+.mc-swatch {
+  width: 24px; height: 24px; padding: 0; border-radius: 7px;
+  border: 2px solid rgba(255,255,255,.72);
+  box-shadow: 0 0 0 1px rgba(80,40,70,.28); cursor: pointer;
+  transition: transform .12s;
+}
+.mc-swatch:hover { transform: scale(1.16); }
+.mc-color-panel .mc-hint { grid-column: 1 / -1; font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+
 /* -------------------------------------------------- 统计 / 杂项 */
 .stat { padding: 18px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-hi); }
 .stat .num { font-size: 26px; font-weight: 800; letter-spacing: -.03em; }

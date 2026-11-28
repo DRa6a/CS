@@ -262,6 +262,45 @@
       .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   };
+  /* ------------------------------------------------------ MC 特殊色
+     §0-9a-f / &0-9a-f 转彩色 span；§l 粗体、§o 斜体、§r 重置。
+     游戏内色码原样发给服务端，网页只负责「看得懂」。 */
+  SI.MC_COLORS = {
+    '0': '#000000', '1': '#0000AA', '2': '#00AA00', '3': '#00AAAA',
+    '4': '#AA0000', '5': '#AA00AA', '6': '#FFAA00', '7': '#AAAAAA',
+    '8': '#555555', '9': '#5555FF', 'a': '#55FF55', 'b': '#55FFFF',
+    'c': '#FF5555', 'd': '#FF55FF', 'e': '#FFFF55', 'f': '#FFFFFF'
+  };
+  SI.mcText = function (text) {
+    var s = String(text === undefined || text === null ? '' : text);
+    var out = '', plain = '', color = '', bold = false, italic = false;
+    function flush() {
+      if (!plain) return;
+      var style = '';
+      if (color) style += 'color:' + color + ';';
+      if (bold) style += 'font-weight:700;';
+      if (italic) style += 'font-style:italic;';
+      out += style ? '<span style="' + style + '">' + SI.esc(plain) + '</span>' : SI.esc(plain);
+      plain = '';
+    }
+    var re = /[§&]([0-9a-fA-Flor])/g, m, last = 0;
+    while ((m = re.exec(s))) {
+      plain += s.slice(last, m.index);
+      flush();
+      var c = m[1].toLowerCase();
+      if ('0123456789abcdef'.indexOf(c) >= 0) {
+        color = SI.MC_COLORS[c]; bold = false; italic = false;
+      } else if (c === 'r') {
+        color = ''; bold = false; italic = false;
+      } else if (c === 'l') bold = true;
+      else if (c === 'o') italic = true;
+      last = m.index + m[0].length;
+    }
+    plain += s.slice(last);
+    flush();
+    return out;
+  };
+
   SI.fmtDur = function (ms) {
     if (!ms || ms < 0) return '—';
     var t = Math.floor(ms / 1000), m = Math.floor(t / 60), s = t % 60;
