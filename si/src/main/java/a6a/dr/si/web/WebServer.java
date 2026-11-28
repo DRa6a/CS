@@ -1163,7 +1163,9 @@ public final class WebServer {
 		SiCore.events().add(EventLog.REQUEST, session.name(), songText,
 				"title=" + title + ", artist=" + artist + ", target=" + (broadcast ? "全服" : targetName));
 
-		dispatch(targetUuid, requestId, url, title, artist, session.name(), broadcast);
+		String playSongId = entry.songId > 0 ? Long.toString(entry.songId) : "";
+		dispatch(targetUuid, requestId, url, entry.originalUrl, playSongId, entry.durationMs,
+				title, artist, session.name(), broadcast);
 
 		JsonObject response = ok();
 		response.addProperty("requestId", requestId);
@@ -1462,7 +1464,8 @@ public final class WebServer {
 
 	// --------------------------------------------------------- 内部工具
 
-	private void dispatch(UUID targetUuid, String requestId, String url, String title,
+	private void dispatch(UUID targetUuid, String requestId, String url, String originalUrl,
+						  String songId, long durationMs, String title,
 						  String artist, String requester, boolean broadcast) {
 		MinecraftServer server = SiCore.server;
 		if (server == null) {
@@ -1477,7 +1480,8 @@ public final class WebServer {
 						// 先登记接收者：半路掉线的话服务端才知道这条该收尾
 						SiCore.requests().addListener(requestId, player.getUUID());
 						SiNetworking.sendPlay(player, requestId, url, title, artist, requester,
-								SiCore.volumeOf(player.getUUID()), true);
+								SiCore.volumeOf(player.getUUID()), true,
+								originalUrl, songId, durationMs);
 						sent++;
 					}
 				}
@@ -1497,7 +1501,7 @@ public final class WebServer {
 			}
 			SiCore.requests().addListener(requestId, target.getUUID());
 			SiNetworking.sendPlay(target, requestId, url, title, artist, requester,
-					SiCore.volumeOf(targetUuid), false);
+					SiCore.volumeOf(targetUuid), false, originalUrl, songId, durationMs);
 		});
 	}
 

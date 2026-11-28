@@ -3,6 +3,8 @@ package a6a.dr.si.net;
 import a6a.dr.Si;
 import a6a.dr.si.SiCore;
 import a6a.dr.si.music.RequestLog;
+import a6a.dr.si.auth.SessionStore;
+import a6a.dr.si.player.OnlineRegistry;
 import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.ChatFormatting;
@@ -12,6 +14,8 @@ import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.server.level.ServerPlayer;
 
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class SiNetworking {
 	private SiNetworking() {
@@ -21,11 +25,27 @@ public final class SiNetworking {
 		PayloadTypeRegistry.clientboundPlay().register(Packets.Play.TYPE, Packets.Play.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(Packets.Stop.TYPE, Packets.Stop.CODEC);
 		PayloadTypeRegistry.clientboundPlay().register(Packets.Volume.TYPE, Packets.Volume.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(Packets.WebPlayers.TYPE, Packets.WebPlayers.CODEC);
+		PayloadTypeRegistry.clientboundPlay().register(Packets.OpenUrl.TYPE, Packets.OpenUrl.CODEC);
 
 		PayloadTypeRegistry.serverboundPlay().register(Packets.Status.TYPE, Packets.Status.CODEC);
+		PayloadTypeRegistry.serverboundPlay().register(Packets.RequestWebPlayers.TYPE, Packets.RequestWebPlayers.CODEC);
 
 		ServerPlayNetworking.registerGlobalReceiver(Packets.Status.TYPE,
 				(payload, context) -> handleStatus(context.player(), payload));
+		ServerPlayNetworking.registerGlobalReceiver(Packets.RequestWebPlayers.TYPE,
+				(payload, context) -> handleRequestWebPlayers(context.player()));
+	}
+
+	/** 网页在线玩家名单：客户端和网页同时在线时按客户端在线算，不重复显示 */
+	private static void handleRequestWebPlayers(ServerPlayer player) {
+		if (player == null) return;
+		List<String> names = new ArrayList<>();
+		for (SessionStore.WebPlayer web : SiCore.sessions().webPlayers()) {
+			if (OnlineRegistry.byName(web.name()) != null) continue;
+			names.add(web.name());
+		}
+		sendWebPlayers(player, names);
 	}
 
 	private static void handleStatus(ServerPlayer player, Packets.Status payload) {
@@ -51,8 +71,11 @@ public final class SiNetworking {
 	}
 
 	public static void sendPlay(ServerPlayer player, String requestId, String url, String title,
-								String artist, String requester, float volume, boolean broadcast) {
-		ServerPlayNetworking.send(player, new Packets.Play(requestId, url, title, artist, requester, volume, broadcast));
+								String artist, String requester, float volume, boolean broadcast,
+								String originalUrl, String songId, long durationMs) {
+		if (!canPlay(player)) return;
+		ServerPlayNetworking.send(player, new Packets.Play(requestId, url, title, artist, requester,
+				volume, broadcast, originalUrl, songId, durationMs));
 	}
 
 	public static void sendStop(ServerPlayer player, String reason) {
@@ -63,6 +86,20 @@ public final class SiNetworking {
 	public static void sendVolume(ServerPlayer player, float volume) {
 		if (!ServerPlayNetworking.canSend(player, Packets.Volume.TYPE)) return;
 		ServerPlayNetworking.send(player, new Packets.Volume(volume));
+	}
+
+	public static boolean canOpenUrl(ServerPlayer player) {
+		return player != null && ServerPlayNetworking.canSend(player, Packets.OpenUrl.TYPE);
+	}
+
+	public static void sendWebPlayers(ServerPlayer player, List<String> names) {
+		if (player == null || !ServerPlayNetworking.canSend(player, Packets.WebPlayers.TYPE)) return;
+		ServerPlayNetworking.send(player, new Packets.WebPlayers(names));
+	}
+
+	public static void sendOpenUrl(ServerPlayer player, String url) {
+		if (player == null || !ServerPlayNetworking.canSend(player, Packets.OpenUrl.TYPE)) return;
+		ServerPlayNetworking.send(player, new Packets.OpenUrl(url));
 	}
 
 	// ------------------------------------------------------------ 文本工具
