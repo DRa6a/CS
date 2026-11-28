@@ -90,12 +90,14 @@ public final class WebServer {
 	private final Map<String, Long> messageCooldowns = new ConcurrentHashMap<>();
 	private final Map<String, Deque<Long>> loginAttempts = new ConcurrentHashMap<>();
 	private final Map<String, QrEntry> qrSessions = new ConcurrentHashMap<>();
+	private final WebSettingsStore webSettings;
 
 	private record QrEntry(String owner, long expiresAt) {
 	}
 
 	public WebServer(SiConfig config) throws IOException {
 		this.config = config;
+		this.webSettings = new WebSettingsStore(SiConfig.file().getParent().resolve("si").resolve("web-settings.json"));
 		loadAssets();
 		InetSocketAddress address = new InetSocketAddress(InetAddress.getByName(config.bindAddress), config.port);
 		this.http = HttpServer.create(address, 128);
@@ -345,6 +347,7 @@ public final class WebServer {
 			case "/api/chat" -> apiChat(exchange);
 			case "/api/events" -> apiEvents(exchange);
 			case "/api/health" -> apiHealth(exchange);
+			case "/api/settings" -> apiSettings(exchange);
 			default -> sendError(exchange, 404, "接口不存在");
 		}
 	}
@@ -366,6 +369,47 @@ public final class WebServer {
 		auth.add("cookie");
 		if (config.tokenAuth) auth.add("bearer");
 		body.add("auth", auth);
+		sendJson(exchange, 200, body);
+	}
+
+	/**
+	 * 跨设备网页设置：GET 读取，POST 全量替换（前端始终发完整 JSON）。
+	 *
+	 * <p>服务端不解释里面的字段，只按玩家名存盘，限制 16KB 防止被当垃圾场。</p>
+	 */
+	private void apiSettings(HttpExchange exchange) throws IOException {
+		SessionStore.Session session = session(exchange);
+		if (session == null) {
+			sendError(exchange, 401, "请先登录");
+			return;
+		}
+		if ("POST".equals(exchange.getRequestMethod())) {
+			String length = exchange.getRequestHeaders().getFirst("Content-Length");
+			if (length != null) {
+				try {
+					if (Long.parseLong(length.trim()) > 16 * 1024L) {
+						sendError(exchange, 413, "设置内容不能超过 16KB");
+						return;
+					}
+				} catch (NumberFormatException ignored) {
+				}
+			}
+			JsonObject settings = readJson(exchange, 16 * 1024);
+			long updatedAt = webSettings.put(session.name(), settings);
+			JsonObject body = ok();
+			body.add("settings", settings);
+			body.addProperty("updatedAt", updatedAt);
+			sendJson(exchange, 200, body);
+			return;
+		}
+		if (!"GET".equals(exchange.getRequestMethod())) {
+			sendError(exchange, 405, "请使用 GET 或 POST");
+			return;
+		}
+		WebSettingsStore.Settings stored = webSettings.get(session.name());
+		JsonObject body = ok();
+		body.add("settings", stored.json());
+		body.addProperty("updatedAt", stored.updatedAt());
 		sendJson(exchange, 200, body);
 	}
 
@@ -1459,12 +1503,16 @@ public final class WebServer {
 	}
 
 	private JsonObject readJson(HttpExchange exchange) {
+		return readJson(exchange, 64 * 1024);
+	}
+
+	private JsonObject readJson(HttpExchange exchange, int maxBytes) {
 		try (InputStream in = exchange.getRequestBody()) {
 			ByteArrayOutputStream out = new ByteArrayOutputStream();
 			byte[] buffer = new byte[4096];
 			int total = 0;
 			int n;
-			while (total < 64 * 1024 && (n = in.read(buffer)) > 0) {
+			while (total < maxBytes && (n = in.read(buffer, 0, Math.min(buffer.length, maxBytes - total))) > 0) {
 				out.write(buffer, 0, n);
 				total += n;
 			}
