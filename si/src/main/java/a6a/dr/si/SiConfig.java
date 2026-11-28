@@ -112,6 +112,20 @@ public final class SiConfig {
 	 */
 	public List<String> corsOrigins = new ArrayList<>(List.of("*"));
 	/**
+	 * WebSocket 的可信来源域名（Origin 校验），默认 {@code ["*"]} 放行任意来源。
+	 *
+	 * <p>和 {@link #corsOrigins} 是两套独立配置：corsOrigins 管的是浏览器能不能读
+	 * REST 响应（HTTP 层），trustedOrigins 管的是谁可以连 {@code /ws}（长连接层）。
+	 * 这里写 {@code []} 表示只放行同源或没有 Origin 的请求；写具体域名则精确匹配
+	 * （结尾斜杠会自动去掉），例如 {@code "https://mc.example.com"}。</p>
+	 *
+	 * <p>注意：WebSocket 鉴权仍然走会话（token / Cookie），这里只挡跨站建立连接，
+	 * 不能代替登录。</p>
+	 */
+	public List<String> trustedOrigins = new ArrayList<>(List.of("*"));
+	/** 被封禁的玩家是否禁止登录网页/控制台；关掉后封禁只影响游戏内，不挡网页 */
+	public boolean blockBannedFromConsole = true;
+	/**
 	 * 允许用 {@code Authorization: Bearer <token>} 鉴权。
 	 *
 	 * <p>跨站页面带不上 HttpOnly 的会话 Cookie，外部接入靠这条走 token；
@@ -122,10 +136,10 @@ public final class SiConfig {
 	public boolean eventsEnabled = true;
 	/**
 	 * 记录哪些事件，可选 {@code chat}（游戏聊天）、{@code web}（网页消息）、
-	 * {@code join}（进服）、{@code quit}（离服）、{@code death}（死亡）、{@code command}（执行命令）。
-	 * 删掉某一项就不记那类，比如不想暴露玩家执行的命令就把 command 去掉。
+	 * {@code join}（进服）、{@code quit}（离服）、{@code death}（死亡）、{@code command}（执行命令）、
+	 * {@code request}（点歌）。删掉某一项就不记那类，比如不想暴露玩家执行的命令就把 command 去掉。
 	 */
-	public List<String> eventTypes = new ArrayList<>(List.of("chat", "web", "join", "quit", "death", "command"));
+	public List<String> eventTypes = new ArrayList<>(List.of("chat", "web", "join", "quit", "death", "command", "request"));
 	/** 事件环形缓冲保留多少条 */
 	public int eventHistorySize = 400;
 
@@ -200,6 +214,17 @@ public final class SiConfig {
 			cleaned.add(value);
 		}
 		corsOrigins = cleaned;
+		if (trustedOrigins == null) trustedOrigins = new ArrayList<>();
+		List<String> trustedCleaned = new ArrayList<>();
+		for (String origin : trustedOrigins) {
+			if (origin == null || origin.isBlank()) continue;
+			String value = origin.trim();
+			if (!"*".equals(value)) {
+				while (value.endsWith("/")) value = value.substring(0, value.length() - 1);
+			}
+			trustedCleaned.add(value);
+		}
+		trustedOrigins = trustedCleaned;
 		if (eventTypes == null) eventTypes = new ArrayList<>();
 		if (eventHistorySize < 50) eventHistorySize = 400;
 		if (eventHistorySize > 5000) eventHistorySize = 5000;
