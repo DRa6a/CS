@@ -140,6 +140,7 @@ public final class WebServer {
 	}
 
 	private void loadAssets() {
+		if (!config.serveBuiltinPage) return;
 		for (String name : List.of("index.html", "app.css", "app.js")) {
 			try (InputStream in = WebServer.class.getResourceAsStream("/assets/si/web/" + name)) {
 				if (in == null) {
@@ -265,6 +266,16 @@ public final class WebServer {
 	}
 
 	private void handleStatic(HttpExchange exchange, String path) throws IOException {
+		if (!config.serveBuiltinPage) {
+			// 内置网页已关闭：只提供 /api/*，页面交给外置点歌台
+			byte[] text = "内置网页已关闭，请使用外置点歌台。".getBytes(StandardCharsets.UTF_8);
+			exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+			exchange.sendResponseHeaders(404, text.length);
+			try (OutputStream out = exchange.getResponseBody()) {
+				out.write(text);
+			}
+			return;
+		}
 		String name = (path.isEmpty() || path.equals("/")) ? "index.html" : path.substring(1);
 		if (name.contains("..")) {
 			exchange.sendResponseHeaders(404, -1);
@@ -652,6 +663,9 @@ public final class WebServer {
 		JsonObject body = ok();
 		body.add("players", array);
 		body.addProperty("allowBroadcast", config.allowBroadcast);
+		/* 前端拿它决定「放给谁听」下拉框怎么显示：没人能收歌时不该让人以为点了就有效果 */
+		body.addProperty("online", OnlineRegistry.size());
+		body.addProperty("canHear", OnlineRegistry.countWithCu());
 		sendJsonCacheable(exchange, body);
 	}
 
@@ -840,26 +854,41 @@ public final class WebServer {
 
 		// 决定放给谁听：点歌人自己 / 指定玩家 / 全服
 		OnlineRegistry.Info requester = OnlineRegistry.byName(session.name());
+		/* 装好 Cu、真的能收歌的人数。0 说明点了也没人听得见，提前说清楚。 */
+		int audience = OnlineRegistry.countWithCu();
 		UUID targetUuid = null;
 		if (!broadcast) {
+			if (ALL.equals(targetName)) {
+				sendError(exchange, 403, "服务器没有开放全服点歌，请选一位在线玩家", "broadcast_off");
+				return;
+			}
 			if (targetName.isBlank() || targetName.equalsIgnoreCase("self")) {
 				if (requester == null) {
-					sendError(exchange, 400, "你当前不在服务器里，请选择一位在线玩家");
+					sendError(exchange, 400,
+							"你现在不在服务器里。可以选「让全服一起听」，或者直接在网页上试听",
+							"requester_offline");
 					return;
 				}
 				targetName = requester.name();
 			}
 			OnlineRegistry.Info target = OnlineRegistry.byName(targetName);
 			if (target == null) {
-				sendError(exchange, 400, "玩家 " + targetName + " 不在线");
+				sendError(exchange, 400, "玩家 " + targetName + " 不在线", "target_offline");
 				return;
 			}
 			if (!target.hasCu()) {
-				sendError(exchange, 400, target.name() + " 的客户端没有安装 Cu 模组");
+				sendError(exchange, 400, target.name() + " 的客户端没有安装 Cu 模组", "target_no_cu");
 				return;
 			}
 			targetName = target.name();
 			targetUuid = target.uuid();
+		} else if (audience == 0) {
+			/* 全服广播但一个能收歌的玩家都没有：以前会先返回成功、再悄悄变成 FAILED，
+			   网页上只看到「已点《x》」，游戏里永远没声音 —— 这里直接拒绝。 */
+			sendError(exchange, 409,
+					"现在服务器里没有能收歌的玩家（要在线，并且客户端装了 Cu 模组）",
+					"no_audience");
+			return;
 		}
 
 		long now = System.currentTimeMillis();
@@ -972,6 +1001,21 @@ public final class WebServer {
 		response.addProperty("broadcast", broadcast);
 		response.addProperty("target", broadcast ? "" : targetName);
 		response.addProperty("source", source);
+		/* 这条能传到几个人耳朵里。前端据此把「已点」说清楚，而不是一律报喜。 */
+		response.addProperty("listeners", broadcast ? audience : 1);
+		/* 点歌人自己有没有在游戏里。没在的话前端会在这台设备上也放一遍——
+		   否则「服务端投递成功、自己却听不到」看起来就像没点成。 */
+		response.addProperty("requesterOnline", requester != null);
+		/* 要了适配服务却没走成，把原因带回去：日志、调试台、前端都能一眼看到为什么 */
+		if (("external".equals(want) || "auto".equals(want)) && !"external".equals(source)) {
+			ExternalSource ext = SiCore.external();
+			String why;
+			if (ext == null) why = "适配服务未初始化";
+			else if (!ext.enabled()) why = "适配服务未启用（检查 externalMusicEnabled 与 externalParseBase）";
+			else if (!ext.lastError().isBlank()) why = ext.lastError();
+			else why = "适配服务没给出可用地址";
+			response.addProperty("sourceNote", why);
+		}
 		sendJson(exchange, 200, response);
 	}
 
@@ -1082,14 +1126,27 @@ public final class WebServer {
 	}
 
 	/** 游戏内对话：玩家在游戏里说的话 + 网页发进来的消息 */
+	/**
+	 * 游戏内对话：GET /api/chat?limit=&before=
+	 *
+	 * <p>{@code before} 是消息 id 游标，用来往上翻更早的消息；不传就是最新的 limit 条。
+	 * 响应里的 {@code hasMore} 告诉前端上面还有没有，避免一直空翻。</p>
+	 */
 	private void apiChat(HttpExchange exchange) throws IOException {
 		SessionStore.Session session = session(exchange);
 		if (session == null) {
 			sendError(exchange, 401, "请先登录");
 			return;
 		}
+		int limit = intParam(exchange, "limit", 80, 1, 200);
+		long before = longParam(exchange, "before", 0);
+		/* 多取一条用来判断「还有没有更早的」，返回前再砍掉 */
+		List<ChatService.Line> slice = SiCore.chat().olderThan(limit + 1, before);
+		boolean hasMore = slice.size() > limit;
+		if (hasMore) slice = slice.subList(slice.size() - limit, slice.size());
+
 		JsonArray array = new JsonArray();
-		for (ChatService.Line line : SiCore.chat().recent(80)) {
+		for (ChatService.Line line : slice) {
 			JsonObject item = new JsonObject();
 			item.addProperty("id", line.id);
 			item.addProperty("name", line.name);
@@ -1103,6 +1160,7 @@ public final class WebServer {
 		JsonObject body = ok();
 		body.add("messages", array);
 		body.addProperty("maxLength", ChatService.MAX_LENGTH);
+		body.addProperty("hasMore", hasMore);
 		sendJsonCacheable(exchange, body);
 	}
 
@@ -1284,9 +1342,18 @@ public final class WebServer {
 	}
 
 	private void sendError(HttpExchange exchange, int status, String message) throws IOException {
+		sendError(exchange, status, message, null);
+	}
+
+	/**
+	 * 带错误码的失败响应。前端靠 {@code code} 分辨「为什么没点成」，
+	 * 不用去猜中文文案，改动措辞也不会破坏前端逻辑。
+	 */
+	private void sendError(HttpExchange exchange, int status, String message, String code) throws IOException {
 		JsonObject body = new JsonObject();
 		body.addProperty("ok", false);
 		body.addProperty("error", message);
+		if (code != null) body.addProperty("code", code);
 		sendJson(exchange, status, body);
 	}
 

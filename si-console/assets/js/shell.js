@@ -1,7 +1,7 @@
 /* ============================================================
    点歌台 · 页面外壳
    顶部 tab + 手机端底栏 + 右缘小箭头呼出的「正在听 / 播放列表」侧栏。
-   玩家进来不需要登录：能用真实服务就直接连，连不上自动进试听模式。
+   真实模式：没有登录就全屏拦住，登录后各页面才开始请求接口。
    ============================================================ */
 (function () {
   'use strict';
@@ -49,21 +49,112 @@
   SI.navTitle = function (page) { return TITLES[page] || '点歌台'; };
 
   /* -------------------------------------------------- 自动接入
-     服主只要把带 ?api=...&token=... 的链接发到群里，玩家点开就直接连上。
-     没有任何参数时进入试听模式，不要求登录、不跳转。 */
+     服主把带 ?api=...&token=... 的链接发到群里，玩家点开就直接连上。
+     没有 token 时先弹登录门。 */
   function autoConnect() {
     var api = SI.param('api'), token = SI.param('token'), user = SI.param('user');
     if (api) {
-      var patch = { baseUrl: api, demo: false };
+      var patch = { baseUrl: api };
       if (token) patch.token = token;
       if (user) patch.username = user;
       SI.set(patch);
     }
-    if (SI.state.demo) {
-      var p = {};
-      if (!SI.state.username) p.username = 'DRa6a';
-      if (!SI.state.token) p.token = 'demo_session';
-      if (Object.keys(p).length) SI.set(p);
+  }
+
+  /* -------------------------------------------------- 登录门
+     真实模式下没有 token 时全屏拦住，填地址 / 游戏名 / 密码登录。
+     登录成功刷新页面，让各页面带着 token 重新初始化。 */
+  var authResolve;
+  SI.authReady = new Promise(function (resolve) { authResolve = resolve; });
+
+  function gateBusy(btn, on, label) {
+    if (!btn) return;
+    if (on) { btn.dataset.old = btn.innerHTML; btn.disabled = true; btn.innerHTML = label || '稍等…'; }
+    else { btn.disabled = false; if (btn.dataset.old) btn.innerHTML = btn.dataset.old; }
+  }
+
+  function showAuthGate(message) {
+    var root = SI.qs('#authRoot');
+    if (!root) {
+      root = document.createElement('div');
+      root.id = 'authRoot';
+      document.body.appendChild(root);
+    }
+    root.innerHTML =
+      '<div class="auth-gate" id="authGate">' +
+        '<div class="auth-card card solid">' +
+          '<div class="auth-head">' +
+            '<span class="brand-mark">' + svg('sakura') + '</span>' +
+            '<div><h1>连接服务器</h1><p class="card-sub">用游戏名和网页密码登录</p></div>' +
+          '</div>' +
+          '<div class="field" style="margin-top:22px"><label for="authApi">服务器地址</label>' +
+            '<input class="input mono" id="authApi" placeholder="http://127.0.0.1:8765" autocomplete="off">' +
+          '</div>' +
+          '<div class="field"><label for="authName">游戏里的名字</label>' +
+            '<input class="input" id="authName" placeholder="你的 Minecraft 名字" autocomplete="username">' +
+          '</div>' +
+          '<div class="field"><label for="authPwd">网页密码</label>' +
+            '<input class="input" id="authPwd" type="password" placeholder="进服时在聊天框设置的密码" autocomplete="current-password">' +
+          '</div>' +
+          '<button class="btn btn-primary btn-block" id="authSubmit" style="margin-top:20px">登录并进入</button>' +
+          '<div id="authMsg"></div>' +
+        '</div>' +
+      '</div>';
+
+    var apiEl = SI.qs('#authApi'), nameEl = SI.qs('#authName'), pwdEl = SI.qs('#authPwd');
+    if (apiEl) apiEl.value = SI.apiBase();
+    if (nameEl) nameEl.value = SI.state.username || '';
+    if (pwdEl) pwdEl.value = '';
+    if (message) SI.qs('#authMsg').innerHTML = '<div class="msg error">' + SI.esc(message) + '</div>';
+    if (nameEl) nameEl.focus();
+
+    function fail(text) {
+      var el = SI.qs('#authMsg');
+      if (el) el.innerHTML = '<div class="msg error">' + SI.esc(text) + '</div>';
+    }
+
+    async function submit() {
+      var url = String(apiEl && apiEl.value || '').trim().replace(/\/+$/, '');
+      var name = String(nameEl && nameEl.value || '').trim();
+      var pwd = String(pwdEl && pwdEl.value || '');
+      if (!url || !name || !pwd) { fail('把地址、名字和密码都填一下'); return; }
+      var btn = SI.qs('#authSubmit');
+      gateBusy(btn, true, '连接中…');
+      try {
+        await SI.login({ url: url, username: name, password: pwd });
+        var msg = SI.qs('#authMsg');
+        if (msg) msg.innerHTML = '<div class="msg info">连上了，正在进入…</div>';
+        setTimeout(function () { location.reload(); }, 450);
+      } catch (e) {
+        gateBusy(btn, false);
+        fail((SI.friendly ? SI.friendly(e) : (e && e.message)) || '登录失败');
+      }
+    }
+
+    var submitBtn = SI.qs('#authSubmit');
+    if (submitBtn) submitBtn.addEventListener('click', submit);
+    if (pwdEl) pwdEl.addEventListener('keydown', function (e) { if (e.key === 'Enter') submit(); });
+  }
+
+  async function ensureAuth() {
+    if (!SI.state.token) { showAuthGate(); return; }
+    try {
+      var me = await SI.api('/api/me');
+      var d = (me && me.data) || {};
+      if (d.loggedIn || (d.user && d.user.name)) {
+        authResolve('auth');
+      } else {
+        SI.set({ token: '' });
+        showAuthGate('登录已经过期，重新登录一下');
+      }
+    } catch (e) {
+      if (e.status === 401) {
+        SI.set({ token: '' });
+        showAuthGate('登录已经过期，重新登录一下');
+      } else {
+        /* 网络问题先别清 token，恢复后刷新页面还能直接进 */
+        showAuthGate('暂时连不上服务器，检查地址后再试');
+      }
     }
   }
 
@@ -90,17 +181,20 @@
     var header = SI.qs('#appHeader');
     if (header) {
       var tabs = NAV.map(function (it) {
-        return '<a href="' + it.href + '" class="' + (it.page === page ? 'active' : '') + '">' + it.label + '</a>';
+        return '<a href="' + it.href + '" data-page="' + it.page + '" class="' +
+          (it.page === page ? 'active' : '') + '">' + it.label + '</a>';
       }).join('');
       header.innerHTML =
-        '<a class="brand" href="index.html">' +
+        '<a class="brand" href="index.html" data-page="request">' +
           '<span class="brand-mark">' + svg('sakura') + '</span>' +
           '<span><span class="brand-name">点歌台</span><br><span class="brand-sub">SAKURA · 一起听点好的</span></span>' +
         '</a>' +
         '<nav class="top-tabs">' + tabs + '</nav>' +
         '<div class="header-right">' +
-          '<a class="status-pill" id="statusPill" href="settings.html" title="查看连接状态">' +
-            '<span class="status-dot"></span><span id="statusText">连接中…</span>' +
+          '<button class="icon-btn" id="sideToggle" title="正在播放" aria-label="正在播放" aria-expanded="false">' + svg('note') + '</button>' +
+          '<a class="status-pill" id="statusPill" href="settings.html" data-page="settings" title="查看连接状态">' +
+            '<span class="status-dot"></span><span id="statusText">' +
+              (SI.state.token ? '连接中…' : '未登录') + '</span>' +
           '</a>' +
           '<button class="icon-btn hide-sm" id="btnTheme" title="切换明暗">' + svg(SI.state.theme === 'light' ? 'moon' : 'sun') + '</button>' +
           '<span class="user-chip" id="userChip"></span>' +
@@ -116,10 +210,18 @@
     var bottom = SI.qs('#bottomNav');
     if (bottom) {
       bottom.innerHTML = NAV.map(function (it) {
-        return '<a href="' + it.href + '" class="' + (it.page === page ? 'active' : '') + '">' +
+        return '<a href="' + it.href + '" data-page="' + it.page + '" class="' +
+          (it.page === page ? 'active' : '') + '">' +
           svg(it.icon) + '<span>' + it.label + '</span></a>';
       }).join('');
     }
+  }
+
+  /** 只切高亮，不重建外壳（重建会丢掉顶栏上已绑的事件） */
+  function setActiveNav(page) {
+    SI.qsa('#appHeader .top-tabs a, #bottomNav a').forEach(function (a) {
+      a.classList.toggle('active', a.dataset.page === page);
+    });
   }
 
   /* -------------------------------------------------- 连接状态 */
@@ -130,17 +232,15 @@
       var d = r.data || {};
       SI.state.user = d.user || null;
       SI.state.server = d.server || null;
-      if (d.user && d.user.name) { SI.state.username = d.user.name; SI.save(); }
+      if (d.user && d.user.name && d.user.name !== SI.state.username) {
+        SI.state.username = d.user.name;
+        SI.save();
+      }
       if (chip) chip.innerHTML = SI.avatar(SI.state.username || '?', d.user && d.user.avatar) +
         '<span>' + SI.esc(SI.state.username || '玩家') + '</span>';
       if (pill && text) {
-        if (SI.state.demo) {
-          pill.className = 'status-pill demo';
-          text.textContent = '试听模式 · ' + ((d.server && d.server.online) || 0) + ' 人在听';
-        } else {
-          pill.className = 'status-pill good';
-          text.textContent = '已连上 · ' + ((d.server && d.server.online) || 0) + ' 人在线';
-        }
+        pill.className = 'status-pill good';
+        text.textContent = '已连上 · ' + ((d.server && d.server.online) || 0) + ' 人在线';
       }
       SI.emit('connected', d);
     } catch (e) {
@@ -148,38 +248,85 @@
         '<span>' + SI.esc(SI.state.username || '玩家') + '</span>';
       if (pill && text) {
         pill.className = 'status-pill bad';
-        text.textContent = SI.state.demo ? '试听模式' : '还没连上服务器';
+        text.textContent = '还没连上服务器';
       }
       SI.emit('disconnected', e);
     }
   }
   SI.refreshHeader = refreshHeader;
 
-  /* 播放给谁：玩家语言，不出现 target / broadcast 这类词 */
+  /* 播放给谁：玩家语言，不出现 target / broadcast 这类词。
+     mode: 'request'（默认，点歌）/ 'chat'（发消息）/ 'default'（设置页默认值）。
+     点歌模式下，收不到歌的选项直接禁用 —— 以前默认选「只放给我自己听」，
+     人不在服里时服务端会拒绝，看起来就像点了没反应。 */
   SI.fillTargets = async function (select, mode) {
-    if (!select) return;
+    if (!select) return null;
     var chat = mode === 'chat';
-    var fallback = SI.state.target || (chat ? '__all__' : 'self');
+    var request = !chat;
+    var fallback = chat ? (SI.state.chatTarget || '__all__') : (SI.state.target || 'self');
+    var summary = { online: 0, canHear: 0, selfOnline: false, allowBroadcast: true, ok: false };
+
+    function pickDefault() {
+      var opts = Array.prototype.slice.call(select.options);
+      var want = opts.filter(function (o) { return o.value === fallback; })[0];
+      if (want && !want.disabled) { select.value = fallback; return; }
+      /* 记着的目标现在不可用（比如「只放给我自己听」但我已经不在服里）：
+         优先落到「全服」，别默认替用户挑一个具体玩家。 */
+      var allEnabled = opts.filter(function (o) { return o.value === '__all__' && !o.disabled; })[0];
+      if (allEnabled) { select.value = '__all__'; return; }
+      var firstEnabled = opts.filter(function (o) { return !o.disabled; })[0];
+      if (firstEnabled) { select.value = firstEnabled.value; return; }
+      /* 全部不可用（现在没人能收歌）：仍然选中「全服」，
+         配合下面的常驻说明，别让下拉框看起来是空的。 */
+      var all = opts.filter(function (o) { return o.value === '__all__'; })[0];
+      if (all) { select.value = '__all__'; return; }
+      if (want) select.value = fallback;
+    }
+
     try {
       var r = await SI.api('/api/players');
-      var players = (r.data && r.data.players) || [];
-      var h = '<option value="self">' + (chat ? '只发给我自己' : '只放给我自己听') + '</option>';
+      var d = r.data || {};
+      var players = d.players || [];
+      summary.ok = true;
+      summary.allowBroadcast = d.allowBroadcast !== false;
+      summary.online = typeof d.online === 'number' ? d.online : players.length;
+      summary.canHear = typeof d.canHear === 'number' ? d.canHear
+        : players.filter(function (p) { return p.hasCu; }).length;
+      summary.selfOnline = players.some(function (p) { return p.self; });
+
+      var h = '';
+      /* 「放给我自己」需要我在服里，否则服务端一定拒绝 */
+      var selfOff = request && !summary.selfOnline;
+      h += '<option value="self"' + (selfOff ? ' disabled' : '') + '>' +
+        (chat ? '只发给我自己' : (selfOff ? '只放给我自己听（你不在服里）' : '只放给我自己听')) + '</option>';
+
       players.forEach(function (p) {
         if (p.self) return;
-        h += '<option value="' + SI.esc(p.name) + '">' + (chat ? '发给 ' : '放给 ') + SI.esc(p.name) +
-          (chat || p.hasCu ? '' : '（可能收不到）') + '</option>';
+        var mute = request && !p.hasCu;
+        h += '<option value="' + SI.esc(p.name) + '"' + (mute ? ' disabled' : '') + '>' +
+          (chat ? '发给 ' : '放给 ') + SI.esc(p.name) +
+          (mute ? '（没装 Cu，收不到）' : '') + '</option>';
       });
-      if (!r.data || r.data.allowBroadcast !== false) {
-        h += '<option value="__all__">' + (chat ? '全服都能看见' : '让全服一起听') + '</option>';
+
+      if (summary.allowBroadcast) {
+        var deaf = request && summary.canHear === 0;
+        h += '<option value="__all__"' + (deaf ? ' disabled' : '') + '>' +
+          (chat ? '全服都能看见' : (deaf ? '让全服一起听（现在没人能收到）' : '让全服一起听')) + '</option>';
       }
       select.innerHTML = h;
-      if (Array.prototype.some.call(select.options, function (o) { return o.value === fallback; })) select.value = fallback;
+      pickDefault();
     } catch (e) {
       select.innerHTML = '<option value="self">' + (chat ? '只发给我自己' : '只放给我自己听') +
         '</option><option value="__all__">' + (chat ? '全服都能看见' : '让全服一起听') + '</option>';
       select.value = chat ? '__all__' : 'self';
     }
-    select.onchange = function () { SI.set({ target: select.value }); SI.emit('target', select.value); };
+    select.onchange = function () {
+      if (chat) SI.set({ chatTarget: select.value });
+      else SI.set({ target: select.value });
+      SI.emit('target', select.value);
+    };
+    SI.emit('targets', summary);
+    return summary;
   };
 
   /* ============================================================
@@ -187,17 +334,16 @@
      数据来源：/api/entries（服务器当前播放 + 排队），本机播放器状态来自 player.js。
      ============================================================ */
   var serverCur = null, autoOpened = false;
+  /* 记住上一次渲染的「歌」和「队列」，内容没变就不重建 DOM，
+     否则每 500ms 的播放进度事件都会让封面重新加载、音量条被拽回原位。 */
+  var sideKey = '', sidePlaying = null, sideQueueSig = '';
 
-  function durationOf(title) {
-    var songs = (SI.mock && SI.mock.db && SI.mock.db.songs) || [];
-    var hit = songs.filter(function (s) { return s.name === title; })[0];
-    return (hit && hit.duration) || 240000;
-  }
   function setSideOpen(v) {
-    var panel = SI.qs('#sidePanel'), toggle = SI.qs('#sideToggle'), mask = SI.qs('#sideMask');
+    var panel = SI.qs('#sidePanel'), mask = SI.qs('#sideMask'), toggle = SI.qs('#sideToggle');
     if (panel) panel.classList.toggle('open', v);
-    if (toggle) toggle.classList.toggle('open', v);
     if (mask) mask.classList.toggle('show', v);
+    if (toggle) toggle.setAttribute('aria-expanded', v ? 'true' : 'false');
+    document.body.classList.toggle('side-open', !!v);
     try { localStorage.setItem('si_side_open_v1', v ? '1' : '0'); } catch (e) {}
   }
   SI.sideOpen = setSideOpen;
@@ -205,36 +351,59 @@
   function renderSideShell() {
     var root = SI.qs('#sideRoot');
     if (!root) return;
+    /* 恢复展开状态时直接以「已展开」的形态插入，不做滑入动画：
+       否则每次刷新页面抽屉都会从右边滑进来一次，看着像闪屏。
+       窄屏不恢复——手机上抽屉铺满屏幕，一进来就挡住内容。 */
+    var restore = false;
+    try {
+      restore = localStorage.getItem('si_side_open_v1') === '1' &&
+        window.matchMedia('(min-width: 1001px)').matches;
+    } catch (e) { restore = false; }
+
     root.innerHTML =
-      '<button class="side-toggle" id="sideToggle" title="正在听 / 播放列表">' + svg('chevronLeft') + '</button>' +
-      '<div class="side-mask" id="sideMask"></div>' +
-      '<aside class="side-panel" id="sidePanel">' +
-        '<div class="side-head"><div><div class="t">正在听</div>' +
-          '<div class="s">服务器播放状态 · 播放列表</div></div>' +
-          '<span class="spacer"></span><button class="icon-btn" id="sideClose">✕</button></div>' +
+      '<div class="side-mask' + (restore ? ' show' : '') + '" id="sideMask"></div>' +
+      '<aside class="side-panel' + (restore ? ' open' : '') + '" id="sidePanel">' +
+        '<div class="side-head"><div class="t">正在播放</div>' +
+          '<span class="spacer"></span><button class="icon-btn" id="sideClose" title="收起">✕</button></div>' +
         '<div class="side-scroll">' +
-          '<div class="side-section"><div class="side-label">此刻在放</div><div id="sideNow"></div></div>' +
+          '<div id="sideNow"></div>' +
           '<div class="side-section"><div class="side-label">播放列表 ' +
             '<span id="sideQueueCount" class="dim"></span></div>' +
             '<div class="side-queue" id="sideQueue"></div></div>' +
-          '<div class="side-section"><div class="side-label">最近点歌 ' +
-            '<span id="sideHistoryCount" class="dim"></span></div>' +
-            '<label class="toggle" style="margin-bottom:10px"><input type="checkbox" id="sideMineOnly">' +
-            '<span class="track"></span><span class="small">只看我点的</span></label>' +
-            '<div class="side-queue" id="sideHistory"></div></div>' +
         '</div>' +
       '</aside>';
 
     var toggle = SI.qs('#sideToggle'), panel = SI.qs('#sidePanel'), mask = SI.qs('#sideMask');
+    if (restore) {
+      document.body.classList.add('side-open');
+      if (toggle) toggle.setAttribute('aria-expanded', 'true');
+    }
     if (toggle) toggle.addEventListener('click', function () {
       setSideOpen(!(panel && panel.classList.contains('open')));
     });
     if (mask) mask.addEventListener('click', function () { setSideOpen(false); });
     var close = SI.qs('#sideClose');
     if (close) close.addEventListener('click', function () { setSideOpen(false); });
-    var mineOnly = SI.qs('#sideMineOnly');
-    if (mineOnly) mineOnly.addEventListener('change', function () { loadSide(); });
-    try { if (localStorage.getItem('si_side_open_v1') === '1') setSideOpen(true); } catch (e) {}
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && panel && panel.classList.contains('open')) setSideOpen(false);
+    });
+  }
+
+  /* 只更新进度条和时间，不重建整个卡片（播放中每 500ms 触发一次） */
+  function updateSideProgress(wp) {
+    var dur = wp.duration || 0, elapsed = wp.elapsed || 0;
+    var fill = SI.qs('#sideSeek .progress-fill');
+    if (fill) fill.style.width = (dur ? Math.min(100, elapsed / dur * 100) : 0).toFixed(1) + '%';
+    var times = SI.qsa('#sideNow .progress-meta span');
+    if (times.length === 2) {
+      times[0].textContent = SI.fmtDur(elapsed);
+      times[1].textContent = SI.fmtDur(dur);
+    }
+    if (sidePlaying !== wp.playing) {
+      sidePlaying = wp.playing;
+      var btn = SI.qs('#sidePlay');
+      if (btn) btn.innerHTML = svg(wp.playing ? 'pause' : 'play');
+    }
   }
 
   function renderSideNow() {
@@ -242,114 +411,212 @@
     if (!host) return;
     var wp = SI.webPlayerState ? SI.webPlayerState() : { song: null, playing: false, volume: .7 };
     var useWeb = !!wp.song;
-    var song = useWeb ? wp.song :
-      (serverCur ? { name: serverCur.title, artist: serverCur.artist } : null);
+    var song = useWeb ? wp.song : (serverCur ? { name: serverCur.title, artist: serverCur.artist } : null);
 
     if (!song) {
-      host.innerHTML = '<div class="empty" style="padding:28px 10px"><span class="big">♪</span>' +
-        '现在没有歌在放<p>去点一首，侧栏会显示正在听</p></div>';
+      if (sideKey !== '__empty__') {
+        sideKey = '__empty__';
+        host.innerHTML = '<div class="side-empty">现在没有歌在放</div>';
+      }
       return;
     }
 
-    var dur = useWeb ? (wp.duration || 240000) : durationOf(song.name);
-    var elapsed = useWeb ? (wp.elapsed || 0) :
-      Math.min(dur, Math.max(0, Date.now() - (serverCur.requestedAt || Date.now())));
-    var pct = Math.min(100, elapsed / dur * 100).toFixed(1);
+    /* 同一首歌：只推进度，不重画 */
+    var key = (useWeb ? 'web|' : 'srv|') + (song.name || '') + '|' + (song.artist || '') +
+      '|' + (useWeb ? (wp.error || '') : (serverCur.listeners || 0) + '|' + (serverCur.player || ''));
+    if (key === sideKey && SI.qs('.np-card', host)) {
+      if (useWeb) updateSideProgress(wp);
+      return;
+    }
+    sideKey = key;
 
-    var tag = useWeb
-      ? '<span class="badge hot">本机播放中</span>'
-      : '<span class="badge ok">服务器正在播</span>';
+    var tag = useWeb ? '<span class="badge hot">本机播放</span>' : '<span class="badge ok">服务器播放中</span>';
     var note = useWeb
-      ? SI.esc(wp.error || wp.reason || wp.source || '在这台设备上播放')
+      ? SI.esc(wp.error || wp.reason || wp.source || '')
       : ((serverCur.listeners || 1) + ' 人在听 · ' +
          (serverCur.mine ? '你点的' : SI.esc(serverCur.player || '有人') + ' 点的'));
 
-    host.innerHTML = '<div class="np-card">' +
+    var html = '<div class="np-card">' +
+      (useWeb ? '<button class="icon-btn np-close" id="sideDismiss" title="关掉本机播放" aria-label="关掉本机播放">✕</button>' : '') +
       '<div class="np-top">' + SI.cover(song, '') +
         '<div class="grow"><div class="n">' + SI.esc(song.name) + '</div>' +
         '<div class="a">' + SI.esc(song.artist || '未知歌手') + '</div></div></div>' +
       '<div class="np-source row wrap" style="gap:8px">' + tag +
-        '<span class="small dim">' + note + '</span></div>' +
-      '<div class="player-progress">' +
-        '<div class="progress-track" id="sideSeek"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
-        '<div class="progress-meta"><span>' + SI.fmtDur(elapsed) + '</span><span>' + SI.fmtDur(dur) + '</span></div>' +
-      '</div>' +
-      '<div class="player-ctrl">' +
-        '<button class="btn btn-primary btn-round" id="sidePlay" title="播放 / 暂停">' +
-          svg(useWeb && wp.playing ? 'pause' : 'play') + '</button>' +
-        (useWeb ? '<button class="btn btn-sm btn-ghost" id="sideStop">停止</button>' : '') +
-        '<span class="grow"></span>' +
-        '<input type="range" class="vol" id="sideVol" min="0" max="100" value="' +
-          Math.round((wp.volume || .7) * 100) + '" title="音量">' +
-      '</div></div>';
+        (note ? '<span class="small dim">' + note + '</span>' : '') + '</div>';
 
-    var play = SI.qs('#sidePlay');
-    if (play) play.addEventListener('click', function () {
-      if (wp.song) SI.webToggle();
-      else SI.webPlay(song, '本机试听');
-    });
-    var stop = SI.qs('#sideStop');
-    if (stop) stop.addEventListener('click', function () { SI.webStop(); });
-    var vol = SI.qs('#sideVol');
-    if (vol) vol.addEventListener('input', function () { SI.webVolume(Number(this.value) / 100); });
-    var seek = SI.qs('#sideSeek');
-    if (seek) seek.addEventListener('click', function (e) {
-      var box = this.getBoundingClientRect ? this.getBoundingClientRect() : { left: 0, width: 1 };
-      SI.webSeek((e.clientX - box.left) / (box.width || 1));
-    });
+    if (useWeb) {
+      var dur = wp.duration || 0;
+      var elapsed = wp.elapsed || 0;
+      var pct = dur ? Math.min(100, elapsed / dur * 100).toFixed(1) : 0;
+      html += '<div class="player-progress">' +
+          '<div class="progress-track" id="sideSeek"><div class="progress-fill" style="width:' + pct + '%"></div></div>' +
+          '<div class="progress-meta"><span>' + SI.fmtDur(elapsed) + '</span><span>' + SI.fmtDur(dur) + '</span></div>' +
+        '</div>' +
+        '<div class="player-ctrl">' +
+          '<button class="btn btn-primary btn-round" id="sidePlay" title="播放 / 暂停">' +
+            svg(wp.playing ? 'pause' : 'play') + '</button>' +
+          '<button class="btn btn-sm btn-ghost" id="sideStop">停止</button>' +
+          '<span class="grow"></span>' +
+          '<input type="range" class="vol" id="sideVol" min="0" max="100" value="' +
+            Math.round((wp.volume || .7) * 100) + '" title="音量">' +
+        '</div>';
+      sidePlaying = !!wp.playing;
+    } else {
+      sidePlaying = null;
+    }
+    host.innerHTML = html + '</div>';
+
+    if (useWeb) {
+      var play = SI.qs('#sidePlay');
+      if (play) play.addEventListener('click', function () { SI.webToggle(); });
+      var stop = SI.qs('#sideStop');
+      if (stop) stop.addEventListener('click', function () { SI.webStop(); });
+      var dismiss = SI.qs('#sideDismiss');
+      if (dismiss) dismiss.addEventListener('click', function () {
+        /* 叉掉 = 这首放完了，不是暂停：直接清空，不再留着可以「继续播」的残影 */
+        SI.webClear();
+        SI.toast('播放已结束', 'ok', 1800);
+      });
+      var vol = SI.qs('#sideVol');
+      if (vol) vol.addEventListener('input', function () { SI.webVolume(Number(this.value) / 100); });
+      var seek = SI.qs('#sideSeek');
+      if (seek) seek.addEventListener('click', function (e) {
+        var box = this.getBoundingClientRect ? this.getBoundingClientRect() : { left: 0, width: 1 };
+        SI.webSeek((e.clientX - box.left) / (box.width || 1));
+      });
+    }
   }
 
   async function loadSide() {
     try {
       var r = await SI.api('/api/entries');
       var entries = (r.data && r.data.entries) || [];
-      /* 真实接口 playing 是「播放中的客户端数」(int)，演示层早期是布尔，两者都兼容 */
       serverCur = entries.filter(function (e) {
         return e.state === 'PLAYING' || Number(e.playing) > 0;
-      })[0] || null;
+      }).sort(function (a, b) { return (b.requestedAt || 0) - (a.requestedAt || 0); })[0] || null;
       var queue = entries.filter(function (e) { return e.state === 'QUEUED'; })
-        .sort(function (a, b) { return a.requestedAt - b.requestedAt; });
+        .sort(function (a, b) { return (a.requestedAt || 0) - (b.requestedAt || 0); });
 
-      var qh = SI.qs('#sideQueue');
-      if (qh) qh.innerHTML = queue.length ? queue.map(function (e, i) {
-        return '<div class="sq-item"><span class="sq-num">' + (i + 1) + '</span>' +
-          SI.cover({ name: e.title, artist: e.artist }, '') +
-          '<div class="grow"><div class="n">' + SI.esc(e.title) + '</div>' +
-          '<div class="m">' + SI.esc(e.artist) + ' · ' +
-          SI.esc(e.mine ? '你点的' : ((e.player || '有人') + ' 点的')) + '</div></div></div>';
-      }).join('') : '<div class="empty" style="padding:22px 8px"><span class="big">♪</span>队列是空的</div>';
-      var qc = SI.qs('#sideQueueCount');
-      if (qc) qc.textContent = queue.length ? '· ' + queue.length + ' 首' : '';
-
-      /* 原版网页的「点歌记录」并入侧栏，支持只看我点的 */
-      var HIST = {
-        QUEUED: ['排队中', 'info'], PLAYING: ['正在放', 'ok'], DONE: ['放完了', 'ok'],
-        SKIPPED: ['被切掉了', 'warn'], OFFLINE: ['没放成', 'warn'], FAILED: ['没能播放', 'danger']
-      };
-      var onlyMine = SI.qs('#sideMineOnly');
-      var wantMine = !!(onlyMine && onlyMine.checked);
-      var hist = entries.filter(function (e) {
-        return !wantMine || e.mine || e.player === SI.state.username;
-      }).slice(0, 8);
-      var hh = SI.qs('#sideHistory');
-      if (hh) hh.innerHTML = hist.length ? hist.map(function (e) {
-        var st = HIST[e.state] || [e.state || '—', ''];
-        return '<div class="sq-item">' + SI.cover({ name: e.title, artist: e.artist }, '') +
-          '<div class="grow"><div class="n">' + SI.esc(e.title) + '</div>' +
-          '<div class="m">' + SI.esc(e.artist) + ' · ' +
-          SI.esc(e.mine ? '我' : (e.player || '有人')) + ' · ' + SI.ago(e.requestedAt) + '</div></div>' +
-          '<span class="badge ' + st[1] + '">' + st[0] + '</span></div>';
-      }).join('') : '<div class="empty" style="padding:22px 8px"><span class="big">♫</span>还没有点歌记录</div>';
-      var hc = SI.qs('#sideHistoryCount');
-      if (hc) hc.textContent = hist.length ? '· ' + hist.length + ' 条' : '';
+      var sig = queue.map(function (e) { return e.id + '|' + e.title + '|' + (e.player || ''); }).join(',');
+      if (sig !== sideQueueSig) {
+        sideQueueSig = sig;
+        var qh = SI.qs('#sideQueue');
+        if (qh) qh.innerHTML = queue.length ? queue.map(function (e, i) {
+          return '<div class="sq-item"><span class="sq-num">' + (i + 1) + '</span>' +
+            SI.cover({ name: e.title, artist: e.artist }, '') +
+            '<div class="grow"><div class="n">' + SI.esc(e.title) + '</div>' +
+            '<div class="m">' + SI.esc(e.artist || '') + ' · ' +
+            SI.esc(e.mine ? '你点的' : ((e.player || '有人') + ' 点的')) + '</div></div></div>';
+        }).join('') : '<div class="side-empty">队列是空的</div>';
+        var qc = SI.qs('#sideQueueCount');
+        if (qc) qc.textContent = queue.length ? '· ' + queue.length + ' 首' : '';
+      }
       renderSideNow();
     } catch (e) {
-      var host = SI.qs('#sideNow');
-      if (host) host.innerHTML = '<div class="empty" style="padding:24px 8px"><span class="big">!</span>暂时读不到播放状态</div>';
+      if (!serverCur) {
+        var host = SI.qs('#sideNow');
+        if (host) host.innerHTML = '<div class="side-empty">暂时读不到播放状态</div>';
+        sideKey = '';
+      }
     }
   }
   SI.loadSide = loadSide;
   SI.sideRefreshNow = renderSideNow;
+
+  /* ============================================================
+     站内切换：换页面不整页刷新
+     四个页面共用同一套外壳（顶栏 / 底栏 / 侧栏 / 播放器），
+     切页只替换 <main> 的内容再重新初始化，音频、轮询、登录态都留在原地——
+     以前换页会重新加载文档，本机播放的音乐会直接断掉。
+     拿不到 HTML（比如 file:// 直接打开）就退回普通跳转，行为和以前一致。
+     ============================================================ */
+  var PAGE_FILES = { request: 'index.html', chat: 'chat.html', settings: 'settings.html', api: 'api.html' };
+  /* 这两个轮询属于外壳，切页时不能停 */
+  var SHELL_POLLS = ['side', 'header'];
+  var currentPage = null, navigating = false;
+  var scrollTops = {};
+
+  function pageOfFile(name) {
+    name = String(name || '').split('?')[0].split('#')[0].split('/').pop();
+    if (!name) return null;
+    for (var k in PAGE_FILES) if (PAGE_FILES[k] === name) return k;
+    return null;
+  }
+
+  async function loadPageHtml(page) {
+    var res = await fetch(PAGE_FILES[page], { credentials: 'omit', cache: 'no-store' });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    var text = await res.text();
+    var doc = new DOMParser().parseFromString(text, 'text/html');
+    var main = doc.querySelector('main.wrap');
+    if (!main) throw new Error('页面结构不认识');
+    return { html: main.innerHTML, title: doc.title };
+  }
+
+  function stopPagePolls() {
+    SI.pollKeys().forEach(function (k) {
+      if (SHELL_POLLS.indexOf(k) < 0) SI.stopPoll(k);
+    });
+  }
+
+  async function go(page, opts) {
+    opts = opts || {};
+    if (!PAGE_FILES[page] || page === currentPage || navigating) return;
+    var main = SI.qs('main.wrap');
+    if (!main) { location.href = PAGE_FILES[page]; return; }
+
+    navigating = true;
+    var prev = currentPage;
+    try {
+      var data = await loadPageHtml(page);
+      scrollTops[prev] = window.scrollY || window.pageYOffset || 0;
+
+      stopPagePolls();
+      SI.clearScoped();
+      SI.abortInflight();
+
+      main.innerHTML = data.html;
+      document.body.dataset.page = page;
+      document.title = data.title || (SI.navTitle(page) + ' · 点歌台');
+      setActiveNav(page);
+      currentPage = page;
+
+      if (opts.push !== false) {
+        try { history.pushState({ page: page }, '', PAGE_FILES[page] + (location.search || '')); } catch (e) {}
+      }
+      /* 手机上切页时先把抽屉收起来，否则新页面一进来就被挡住 */
+      if (window.matchMedia('(max-width: 1000px)').matches) setSideOpen(false);
+
+      window.scrollTo(0, opts.restore ? (scrollTops[page] || 0) : 0);
+
+      if (SI.initPage) {
+        try { await SI.initPage(page); } catch (e) {}
+      }
+      SI.emit('page', page);
+    } catch (e) {
+      /* 取不到页面（file:// / 服务异常）：老老实实整页跳转 */
+      location.href = PAGE_FILES[page];
+      return;
+    } finally {
+      navigating = false;
+    }
+  }
+  SI.go = go;
+
+  document.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0) return;
+    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a || (a.target && a.target !== '_self') || a.hasAttribute('download')) return;
+    var page = pageOfFile(a.getAttribute('href'));
+    if (!page) return;
+    e.preventDefault();
+    go(page);
+  });
+
+  window.addEventListener('popstate', function () {
+    go(pageOfFile(location.pathname) || 'request', { push: false, restore: true });
+  });
 
   document.addEventListener('DOMContentLoaded', function () {
     SI.applyTheme();
@@ -357,14 +624,24 @@
     autoConnect();
     renderShell();
     renderSideShell();
-    refreshHeader();
-    loadSide();
-    SI.poll('side', function () { return loadSide(); }, 6000);
+    currentPage = document.body.dataset.page || pageOfFile(location.pathname) || 'request';
+    ensureAuth();
+    SI.authReady.then(function () {
+      refreshHeader();
+      loadSide();
+      SI.poll('side', function () { return loadSide(); }, 6000);
+      /* 顶栏的在线人数不用太勤，30 秒一次足够 */
+      SI.poll('header', function () { return refreshHeader(); }, 30000);
+    });
     SI.on('web-player', function (s) {
       renderSideNow();
       if (s && s.playing && s.song && !autoOpened) { autoOpened = true; SI.sideOpen(true); }
     });
     SI.emit('ready');
   });
-  window.addEventListener('beforeunload', function () { SI.stopAllPolls(); });
+  window.addEventListener('pagehide', function () {
+    /* 只停轮询，不主动 abort：让在途请求走 keepalive 自然结束，
+       否则切页时控制台会刷出一排 net::ERR_ABORTED */
+    SI.stopAllPolls();
+  });
 })();

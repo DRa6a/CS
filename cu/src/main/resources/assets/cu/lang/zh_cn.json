@@ -1,0 +1,20 @@
+{
+  "cu.subtitle.mention": "有人在聊天里 @ 了你",
+
+  "key.cu.timeline": "打开 / 收起歌曲时间轴",
+  "key.category.cu.timeline": "Cu · 点歌台",
+
+  "cu.timeline.title": "播放时间轴",
+  "cu.timeline.hint": "按 %s 打开 / 收起 · 拖动卡片调整顺序 · 点 × 移出队列 · 滚轮浏览 · 空格暂停",
+  "cu.timeline.status": "共 %s 首 · %s",
+  "cu.timeline.playing": "▶ 正在播放",
+  "cu.timeline.paused": "⏸ 已暂停",
+  "cu.timeline.idle": "未在播放",
+  "cu.timeline.queued": "排队中",
+  "cu.timeline.empty": "队列是空的，网页点歌后会显示在这里",
+  "cu.timeline.by": "点歌",
+  "cu.timeline.pause": "暂停",
+  "cu.timeline.resume": "继续",
+  "cu.timeline.locate": "定位当前",
+  "cu.timeline.close": "关闭"
+}

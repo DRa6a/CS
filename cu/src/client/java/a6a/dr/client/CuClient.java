@@ -3,10 +3,12 @@ package a6a.dr.client;
 import a6a.dr.cu.CuConfig;
 import a6a.dr.cu.audio.AudioEngine;
 import a6a.dr.cu.hud.LyricHud;
+import a6a.dr.cu.input.CuKeys;
 import a6a.dr.cu.lyric.LyricService;
 import a6a.dr.cu.mention.MentionState;
 import a6a.dr.cu.net.Packets;
 import a6a.dr.cu.play.PlayApproval;
+import a6a.dr.cu.timeline.TimelineScreen;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -23,6 +25,9 @@ public class CuClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		config = CuConfig.load();
 		AudioEngine.get().init(config);
+
+		// 歌曲时间轴快捷键（默认 =，可在「选项 → 控制」里改）
+		CuKeys.init();
 
 		// 歌词 HUD（当前行 + 翻译，可配）
 		HudElementRegistry.addLast(LyricHud.ID, new LyricHud());
@@ -63,8 +68,22 @@ public class CuClient implements ClientModInitializer {
 							.withStyle(ChatFormatting.GRAY)), true));
 		});
 
-		// 主线程只处理队列里的轻量任务（发状态、压背景音乐）
-		ClientTickEvents.END_CLIENT_TICK.register(client -> AudioEngine.get().tick());
+		// 主线程只处理队列里的轻量任务（发状态、压背景音乐），顺便响应时间轴快捷键
+		final boolean[] keyMigrationDone = {false};
+		ClientTickEvents.END_CLIENT_TICK.register(client -> {
+			AudioEngine.get().tick();
+			// 旧版本把默认 M 存进了 options.txt；只迁移一次，之后玩家自己改的键不再被动
+			if (!keyMigrationDone[0] && !config.timelineKeyMigrated) {
+				keyMigrationDone[0] = CuKeys.migrateLegacyBinding(client);
+				if (keyMigrationDone[0]) {
+					config.timelineKeyMigrated = true;
+					config.save();
+				}
+			}
+			if (CuKeys.pollToggle(client)) {
+				TimelineScreen.toggle(client);
+			}
+		});
 
 		// 断线时停止播放并清理临时状态
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> {

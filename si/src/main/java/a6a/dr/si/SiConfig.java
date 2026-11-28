@@ -24,6 +24,13 @@ public final class SiConfig {
 
 	/** 是否启用内嵌网页服务 */
 	public boolean enabled = true;
+	/**
+	 * 是否提供模组自带的内置点歌台页面（index.html / app.css / app.js）。
+	 *
+	 * <p>关掉后 {@code /} 等静态路径直接 404，只保留 {@code /api/*}；
+	 * 适合使用外置网页（如 {@code si-console/}）接入的场景。</p>
+	 */
+	public boolean serveBuiltinPage = true;
 	/** 监听地址，0.0.0.0 表示所有网卡 */
 	public String bindAddress = "0.0.0.0";
 	/** 监听端口（需要在防火墙/安全组放行） */

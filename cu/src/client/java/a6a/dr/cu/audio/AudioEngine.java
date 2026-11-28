@@ -28,8 +28,11 @@ import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -37,6 +40,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
@@ -71,6 +75,17 @@ public final class AudioEngine {
 	private final Map<String, CompletableFuture<Path>> prefetched = new ConcurrentHashMap<>();
 	private final ConcurrentLinkedQueue<Runnable> mainThreadTasks = new ConcurrentLinkedQueue<>();
 	private final AtomicReference<Job> current = new AtomicReference<>();
+	/** 队列结构变更的锁：重排 / 移除时别和播放线程抢 deque */
+	private final Object queueLock = new Object();
+	/** 暂停状态的等待锁，只由播放线程等待、主线程唤醒 */
+	private final Object pauseLock = new Object();
+	/**
+	 * 队列 / 当前曲目的版本号。时间轴界面每 tick 比对一次，变了才重建列表，
+	 * 这样切歌、新歌入队、拖拽、移除都能自动反映到界面上。
+	 */
+	private final AtomicLong revision = new AtomicLong();
+	private volatile boolean paused;
+	private volatile long pausedAt;
 
 	private ExecutorService downloader;
 	private Thread worker;
@@ -139,7 +154,113 @@ public final class AudioEngine {
 		return queue.size();
 	}
 
-	// ---------------------------------------------------- 当前曲目（给歌词/HUD 用）
+	/**
+	 * 队列 / 当前曲目的版本号。时间轴界面每 tick 比对一次，变了才重建列表——
+	 * 切歌、新歌入队、拖拽重排、移除都会让它自增。
+	 */
+	public long revision() {
+		return revision.get();
+	}
+
+	private void bump() {
+		revision.incrementAndGet();
+	}
+
+	// ------------------------------------------------------------ 暂停 / 继续
+
+	public boolean isPaused() {
+		return paused;
+	}
+
+	public void togglePause() {
+		setPaused(!paused);
+	}
+
+	/**
+	 * 暂停 / 继续。真正停住声卡的动作由播放线程在帧边界做（见 {@link #awaitResume}），
+	 * 这里只改标志位并修正计时，避免和正在进行的 {@code line.write()} 抢同一条线路。
+	 */
+	public void setPaused(boolean value) {
+		if (value == paused) return;
+		long now = System.currentTimeMillis();
+		if (value) {
+			pausedAt = now;
+			paused = true;
+			synchronized (pauseLock) {
+				pauseLock.notifyAll();
+			}
+			return;
+		}
+		resumeClock(now);
+		paused = false;
+		pausedAt = 0L;
+		synchronized (pauseLock) {
+			pauseLock.notifyAll();
+		}
+	}
+
+	/** 把暂停这段时间从「开播时间戳」里扣掉，歌词 / 进度才不会在暂停时继续往前跑 */
+	private void resumeClock(long now) {
+		Job job = current.get();
+		if (job == null || job.startedAt <= 0L || pausedAt <= 0L) return;
+		long from = Math.max(pausedAt, job.startedAt);
+		if (now > from) job.startedAt += now - from;
+	}
+
+	/** 停止 / 插播 / 断线时取消暂停，顺手把声卡线路恢复成运行状态 */
+	private void cancelPause() {
+		if (!paused) return;
+		resumeClock(System.currentTimeMillis());
+		paused = false;
+		pausedAt = 0L;
+		synchronized (pauseLock) {
+			pauseLock.notifyAll();
+		}
+		startSharedLine();
+	}
+
+	/**
+	 * 播放线程在每一帧开头调用：暂停时停住线路并等待，恢复时再启动线路。
+	 *
+	 * <p>用 {@code stop()}（保留缓冲）而不是 {@code flush()}，恢复后不会丢掉半秒音频；
+	 * 等待带 100ms 超时，这样「暂停期间被移除 / 切歌」也能及时退出。</p>
+	 */
+	private void awaitResume(SourceDataLine line, Job job) {
+		if (!paused) return;
+		if (line != null) {
+			try {
+				line.stop();
+			} catch (Exception ignored) {
+			}
+		}
+		synchronized (pauseLock) {
+			while (paused && !job.cancelled) {
+				try {
+					pauseLock.wait(100L);
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
+					break;
+				}
+			}
+		}
+		if (line != null) {
+			try {
+				line.start();
+			} catch (Exception ignored) {
+			}
+		}
+	}
+
+	private void startSharedLine() {
+		SourceDataLine line = sharedLine;
+		if (line == null) return;
+		try {
+			line.start();
+		} catch (Exception ignored) {
+		}
+	}
+
+	// ---------------------------------------------------- 当前曲目（给歌词 / HUD / 时间轴用）
 
 	public String currentRequestId() {
 		Job job = current.get();
@@ -161,17 +282,146 @@ public final class AudioEngine {
 		return job == null ? null : job.url;
 	}
 
-	/** 当前曲目已播放的毫秒数；未开始播放返回 0 */
+	/** 当前曲目已播放的毫秒数；暂停时冻结、未开始播放返回 0 */
 	public long currentTimeMs() {
 		Job job = current.get();
 		if (job == null || job.startedAt <= 0L) return 0L;
-		return Math.max(0L, System.currentTimeMillis() - job.startedAt);
+		long now = System.currentTimeMillis();
+		long elapsed = now - job.startedAt;
+		if (paused && pausedAt > 0L) {
+			long frozen = now - Math.max(pausedAt, job.startedAt);
+			if (frozen > 0L) elapsed -= frozen;
+		}
+		return Math.max(0L, elapsed);
+	}
+
+	/** 时间轴快照：正在播的排最前，后面按实际播放顺序 */
+	public List<Track> tracks() {
+		List<Track> out = new ArrayList<>();
+		Job cur = current.get();
+		String currentId = null;
+		if (cur != null && !cur.cancelled) {
+			currentId = cur.requestId;
+			out.add(trackOf(cur, true));
+		}
+		for (Job job : queue) {
+			if (job.cancelled || job.requestId.equals(currentId)) continue;
+			out.add(trackOf(job, false));
+		}
+		return out;
+	}
+
+	private static Track trackOf(Job job, boolean playing) {
+		return new Track(job.requestId, job.title, job.artist, job.requester, job.broadcast, playing);
 	}
 
 	public void enqueue(Packets.Play payload) {
 		Job job = new Job(payload);
 		queue.addLast(job);
 		report(job, STATE_QUEUED, "");
+		bump();
+	}
+
+	/**
+	 * 把一首歌移出队列。被移掉的歌会回报「已切歌」，网页上不会一直挂在
+	 * 「排队中 / 播放中」；移掉的若是当前这首，播放线程会立刻接着播下一首。
+	 */
+	public boolean remove(String requestId) {
+		if (requestId == null || requestId.isBlank()) return false;
+		Job cur = current.get();
+		if (cur != null && !cur.cancelled && requestId.equals(cur.requestId)) {
+			cur.cancelled = true;
+			flushLine();
+			report(cur, STATE_SKIPPED, "已从队列移除");
+			bump();
+			return true;
+		}
+		Job removed = null;
+		synchronized (queueLock) {
+			for (Job job : queue) {
+				if (requestId.equals(job.requestId)) {
+					removed = job;
+					break;
+				}
+			}
+			if (removed != null) {
+				queue.remove(removed);
+				removed.cancelled = true;
+				bump();
+			}
+		}
+		if (removed == null) return false;
+		report(removed, STATE_SKIPPED, "已从队列移除");
+		invalidatePrefetch();
+		return true;
+	}
+
+	/**
+	 * 按时间轴给出的完整顺序重建队列（第 0 项就是「现在该播的」）。
+	 *
+	 * <p>如果队首换成了别的歌，当前这首会被停掉，并作为一个新 Job 放回它在新顺序里的
+	 * 位置——「把正在播的往后拖」也有明确结果，不会凭空丢歌。重排只动队列，
+	 * 下载缓存按 url 复用，所以即时生效且不会重新下载。</p>
+	 */
+	public void reorder(List<String> order) {
+		if (order == null || order.isEmpty()) return;
+		Job cur = current.get();
+		String currentId = cur == null || cur.cancelled ? null : cur.requestId;
+		boolean keepCurrent = currentId != null && currentId.equals(order.get(0));
+
+		Map<String, Job> available = new LinkedHashMap<>();
+		synchronized (queueLock) {
+			for (Job job : queue) {
+				if (!job.cancelled) available.putIfAbsent(job.requestId, job);
+			}
+		}
+
+		Job requeued = null;
+		if (currentId != null && !keepCurrent) {
+			cur.cancelled = true;
+			flushLine();
+			report(cur, STATE_SKIPPED, "已调整播放顺序");
+			requeued = new Job(cur.payload);
+			available.putIfAbsent(currentId, requeued);
+			currentId = null;
+		}
+
+		List<Job> rebuilt = new ArrayList<>();
+		Set<String> used = new HashSet<>();
+		for (String id : order) {
+			if (id == null || id.isBlank() || !used.add(id)) continue;
+			if (currentId != null && id.equals(currentId)) continue; // 正在播，不重复入队
+			Job job = available.remove(id);
+			if (job != null) rebuilt.add(job);
+		}
+		for (Job job : available.values()) rebuilt.add(job); // 界面快照之后刚到的新歌补到末尾
+
+		synchronized (queueLock) {
+			List<Job> late = new ArrayList<>();
+			for (Job job : queue) {
+				if (!job.cancelled && !rebuilt.contains(job)) late.add(job);
+			}
+			queue.clear();
+			queue.addAll(rebuilt);
+			queue.addAll(late);
+		}
+		if (requeued != null) report(requeued, STATE_QUEUED, "");
+		invalidatePrefetch();
+		bump();
+	}
+
+	/** 队首变了就丢掉旧的预取结果，避免张冠李戴 */
+	private void invalidatePrefetch() {
+		Job head = queue.peekFirst();
+		String keep = head == null ? null : head.requestId;
+		// 先从表里摘掉再取消：播放线程此刻可能正好取走这个 future，
+		// 取消一个已经交给它的 future 会让那首歌直接报「下载失败」
+		for (Map.Entry<String, CompletableFuture<Path>> entry : prefetched.entrySet()) {
+			if (entry.getKey().equals(keep)) continue;
+			if (prefetched.remove(entry.getKey(), entry.getValue())) {
+				entry.getValue().cancel(false);
+			}
+		}
 	}
 
 	/**
@@ -181,6 +431,7 @@ public final class AudioEngine {
 	 * 「播放中」，看起来像卡住了。</p>
 	 */
 	public void stopAll(String reason) {
+		cancelPause();
 		Job job = current.get();
 		if (job != null) {
 			job.cancelled = true;
@@ -190,6 +441,7 @@ public final class AudioEngine {
 		}
 		clearQueue(reason);
 		mainThreadTasks.add(MusicDucker::restore);
+		bump();
 		Cu.LOGGER.info("停止播放：{}", reason);
 	}
 
@@ -200,6 +452,7 @@ public final class AudioEngine {
 	 * 中间闪一下反而难听。</p>
 	 */
 	public void replaceWith(Packets.Play payload) {
+		cancelPause();
 		Job job = current.get();
 		if (job != null) {
 			job.cancelled = true;
@@ -209,6 +462,7 @@ public final class AudioEngine {
 		Job next = new Job(payload);
 		queue.addFirst(next);
 		report(next, STATE_QUEUED, "");
+		bump();
 	}
 
 	/** 清空排队中的歌，并给每一首一个明确结局 */
@@ -218,8 +472,9 @@ public final class AudioEngine {
 			report(queued, STATE_SKIPPED, reason);
 		}
 		queue.clear();
-		prefetched.values().forEach(future -> future.cancel(true));
+		List<CompletableFuture<Path>> stale = new ArrayList<>(prefetched.values());
 		prefetched.clear();
+		stale.forEach(future -> future.cancel(true));
 	}
 
 	// ------------------------------------------------------------ 工作线程
@@ -234,6 +489,7 @@ public final class AudioEngine {
 			}
 			if (job.cancelled) continue;
 			current.set(job);
+			bump();
 			try {
 				Path file = resolve(job);
 				if (job.cancelled) continue;
@@ -252,6 +508,7 @@ public final class AudioEngine {
 				}
 			} finally {
 				current.compareAndSet(job, null);
+				bump();
 				cleanupPrefetch();
 				if (queue.isEmpty()) {
 					mainThreadTasks.add(MusicDucker::restore);
@@ -460,6 +717,9 @@ public final class AudioEngine {
 			try {
 				Header header;
 				while (!job.cancelled && (header = bitstream.readFrame()) != null) {
+					// 暂停在这里生效：停住线路、等待继续，缓冲里的音频不丢
+					awaitResume(line, job);
+					if (job.cancelled) break;
 					SampleBuffer samples = (SampleBuffer) decoder.decodeFrame(header, bitstream);
 					if (line == null) {
 						AudioFormat format = new AudioFormat(decoder.getOutputFrequency(), 16,
@@ -481,7 +741,10 @@ public final class AudioEngine {
 					line.write(pcm, 0, bytes);
 					bitstream.closeFrame();
 				}
-				if (line != null && !job.cancelled) line.drain();
+				if (line != null && !job.cancelled) {
+					awaitResume(line, job);
+					line.drain();
+				}
 			} finally {
 				try {
 					bitstream.close();
@@ -499,10 +762,15 @@ public final class AudioEngine {
 			byte[] buffer = new byte[16 * 1024];
 			int n;
 			while (!job.cancelled && (n = in.read(buffer)) > 0) {
+				awaitResume(line, job);
+				if (job.cancelled) break;
 				if (pcm16) applyGain(buffer, n, gain(job));
 				line.write(buffer, 0, n);
 			}
-			if (!job.cancelled) line.drain();
+			if (!job.cancelled) {
+				awaitResume(line, job);
+				line.drain();
+			}
 		}
 	}
 
@@ -530,6 +798,8 @@ public final class AudioEngine {
 	 */
 	private synchronized SourceDataLine acquireLine(AudioFormat format) throws Exception {
 		if (sharedLine != null && sharedFormat != null && sharedFormat.matches(format)) {
+			// 上一首可能是在暂停状态下结束的，确保线路处于运行状态（start 对已运行的线路是无操作）
+			startSharedLine();
 			return sharedLine;
 		}
 		closeShared();
@@ -572,6 +842,8 @@ public final class AudioEngine {
 	// ---------------------------------------------------------------- Job
 
 	private static final class Job {
+		/** 原始请求：把当前曲目重新排回队列时要靠它重建一个干净的 Job */
+		final Packets.Play payload;
 		final String requestId;
 		final String url;
 		final String title;
@@ -582,6 +854,7 @@ public final class AudioEngine {
 		volatile long startedAt = 0L;
 
 		Job(Packets.Play payload) {
+			this.payload = payload;
 			this.requestId = payload.requestId();
 			this.url = payload.url();
 			this.title = payload.title();

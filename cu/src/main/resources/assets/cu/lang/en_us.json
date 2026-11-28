@@ -1,0 +1,20 @@
+{
+  "cu.subtitle.mention": "Someone mentioned you",
+
+  "key.cu.timeline": "Open / Close Song Timeline",
+  "key.category.cu.timeline": "Cu · Music Queue",
+
+  "cu.timeline.title": "Playback Timeline",
+  "cu.timeline.hint": "%s to toggle · Drag to reorder · Click × to remove · Scroll to browse · Space to pause",
+  "cu.timeline.status": "%s tracks · %s",
+  "cu.timeline.playing": "▶ Now playing",
+  "cu.timeline.paused": "⏸ Paused",
+  "cu.timeline.idle": "Not playing",
+  "cu.timeline.queued": "Queued",
+  "cu.timeline.empty": "Queue is empty — request a song from the web page",
+  "cu.timeline.by": "By",
+  "cu.timeline.pause": "Pause",
+  "cu.timeline.resume": "Resume",
+  "cu.timeline.locate": "Jump to current",
+  "cu.timeline.close": "Close"
+}

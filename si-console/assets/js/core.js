@@ -6,17 +6,28 @@
   'use strict';
 
   var KEY = 'si_console_state_v2';
+  /* 页面从哪台机器打开，就默认连哪台机器的 Si 服务（端口 8765）。
+     双击本地文件打开时退回 127.0.0.1。 */
+  function defaultBaseUrl() {
+    var host = location.hostname;
+    if (location.protocol.indexOf('http') === 0 && host && host !== 'localhost' && host !== '127.0.0.1') {
+      return 'http://' + host + ':8765';
+    }
+    return 'http://127.0.0.1:8765';
+  }
   var DEFAULTS = {
-    baseUrl: 'http://127.0.0.1:8765',
+    baseUrl: defaultBaseUrl(),
     token: '',
     username: '',
     user: null,
     server: null,
-    demo: true,
     theme: 'light',
     target: 'self',
+    /* 聊天页单独记住发送对象，默认全服，不跟点歌对象互相影响 */
+    chatTarget: '__all__',
     autoRefresh: true,
-    simulateOffline: false,
+    /* 聊天板块的筛选：all / chat / event */
+    feedFilter: 'all',
     /* 点歌音源：server=跟随服务器(si.json 的 musicSource) / netease / external / auto */
     musicSource: 'server'
   };
@@ -35,6 +46,23 @@
 
   var state = load();
   var etags = {};
+  /* 304 时浏览器拿不到内容，这里按 URL 留一份上一次的响应体，轮询才不会把界面清空 */
+  var bodyCache = {};
+  var etagKeys = [], bodyKeys = [];
+  function rememberEtag(url, tag) {
+    if (!(url in etags)) {
+      etagKeys.push(url);
+      if (etagKeys.length > 80) delete etags[etagKeys.shift()];
+    }
+    etags[url] = tag;
+  }
+  function rememberBody(url, data) {
+    if (!(url in bodyCache)) {
+      bodyKeys.push(url);
+      if (bodyKeys.length > 80) delete bodyCache[bodyKeys.shift()];
+    }
+    bodyCache[url] = data;
+  }
   var polls = {};
   var requestLog = [];
 
@@ -63,8 +91,15 @@
   SI.ApiError = ApiError;
 
   /* ------------------------------------------------------ api client */
+  /** 正在进行的请求，页面离开时统一取消，避免控制台出现一堆取消报错。 */
+  var inflight = [];
+  SI.abortInflight = function () {
+    inflight.slice().forEach(function (c) { try { c.abort(); } catch (e) {} });
+    inflight.length = 0;
+  };
+
   /**
-   * 调 Si 的 /api/* 接口。真实模式走 fetch + Bearer + ETag；演示模式交给 mock。
+   * 调 Si 的 /api/* 接口：fetch + Bearer + ETag。
    * 返回 { ok, data, status, ms, notModified }，失败抛 ApiError。
    */
   SI.api = async function (path, opts) {
@@ -84,37 +119,42 @@
     if (qs) url += (url.indexOf('?') >= 0 ? '&' : '?') + qs;
 
     var started = performance.now();
+    var headers = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (auth && state.token) headers['Authorization'] = 'Bearer ' + state.token;
+    if (method === 'GET' && opts.etag !== false && etags[url]) headers['If-None-Match'] = etags[url];
+
+    var controller = new AbortController();
+    inflight.push(controller);
+    var res;
+    try {
+      res = await fetch(SI.apiBase() + url, {
+        method: method,
+        headers: headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: 'omit',
+        signal: controller.signal,
+        /* GET 轮询在切页时继续跑完，避免控制台出现 net::ERR_ABORTED */
+        keepalive: method === 'GET'
+      });
+      inflight = inflight.filter(function (c) { return c !== controller; });
+    } catch (e) {
+      inflight = inflight.filter(function (c) { return c !== controller; });
+      if (e && e.name === 'AbortError') throw new ApiError(0, '请求已取消');
+      throw new ApiError(0, '连不上 ' + SI.apiBase() + '，确认服务已启动、端口和 CORS 正常');
+    }
+
     var result;
-
-    if (state.demo) {
-      result = await SI.mock.handle(path, { method: method, body: body, params: params, url: url });
+    if (res.status === 304) {
+      result = { ok: true, data: bodyCache[url] || null, status: 304, ms: Math.round(performance.now() - started), notModified: true };
     } else {
-      var headers = {};
-      if (body !== undefined) headers['Content-Type'] = 'application/json';
-      if (auth && state.token) headers['Authorization'] = 'Bearer ' + state.token;
-      if (method === 'GET' && opts.etag !== false && etags[url]) headers['If-None-Match'] = etags[url];
-
-      var res;
-      try {
-        res = await fetch(SI.apiBase() + url, {
-          method: method,
-          headers: headers,
-          body: body === undefined ? undefined : JSON.stringify(body),
-          credentials: 'omit'
-        });
-      } catch (e) {
-        throw new ApiError(0, '连不上 ' + SI.apiBase() + '：' + (e.message || '网络错误') + '（确认服务已启动、端口放行、corsOrigins 已配置）');
-      }
-      if (res.status === 304) {
-        result = { ok: true, data: null, status: 304, ms: Math.round(performance.now() - started), notModified: true };
-      } else {
-        var tag = res.headers.get('ETag');
-        if (tag) etags[url] = tag;
-        var data = null;
-        try { data = await res.json(); }
-        catch (e) { data = { ok: false, error: '响应不是 JSON（HTTP ' + res.status + '）' }; }
-        result = { ok: res.ok, data: data, status: res.status, ms: Math.round(performance.now() - started) };
-      }
+      var tag = res.headers.get('ETag');
+      if (tag) rememberEtag(url, tag);
+      var data = null;
+      try { data = await res.json(); }
+      catch (e) { data = { ok: false, error: '响应不是 JSON（HTTP ' + res.status + '）' }; }
+      if (res.ok && method === 'GET') rememberBody(url, data);
+      result = { ok: res.ok, data: data, status: res.status, ms: Math.round(performance.now() - started) };
     }
 
     requestLog.unshift({
@@ -131,17 +171,79 @@
     return result;
   };
 
+  /* ------------------------------------------------------ 登录 / 退出 */
+  SI.isAuthed = function () { return !!state.token; };
+
+  /**
+   * 登录真实服务器：探活 → /api/login 换 token → 写入本地状态。
+   * 失败时恢复调用前的连接状态，方便设置页和登录门共用。
+   */
+  SI.login = async function (opts) {
+    opts = opts || {};
+    var url = String(opts.url || SI.apiBase() || defaultBaseUrl()).replace(/\/+$/, '');
+    var name = String(opts.username || '').trim();
+    var password = String(opts.password || '');
+    var prev = {
+      baseUrl: state.baseUrl, token: state.token, username: state.username,
+      user: state.user, server: state.server
+    };
+    SI.set({ baseUrl: url, token: '', username: name });
+    try {
+      await SI.api('/api/health', { auth: false });
+      var r = await SI.api('/api/login', { method: 'POST', auth: false,
+        body: { username: name, password: password } });
+      var d = r.data || {};
+      if (!d.token) throw new ApiError(401, '服务器没有返回登录口令');
+      SI.set({
+        token: d.token,
+        username: (d.user && d.user.name) || name,
+        user: d.user || null,
+        server: d.server || null
+      });
+      return d;
+    } catch (e) {
+      SI.set(prev);
+      throw e;
+    }
+  };
+
+  SI.logout = async function () {
+    if (SI.isAuthed()) {
+      try { await SI.api('/api/logout', { method: 'POST' }); } catch (e) {}
+    }
+    SI.set({ token: '', user: null, server: null });
+  };
+
   /* ------------------------------------------------------ tiny event bus */
   var listeners = {};
   SI.on = function (evt, fn) { (listeners[evt] = listeners[evt] || []).push(fn); };
+  SI.off = function (evt, fn) {
+    var list = listeners[evt];
+    if (!list) return;
+    var i = list.indexOf(fn);
+    if (i >= 0) list.splice(i, 1);
+  };
   SI.emit = function (evt, payload) { (listeners[evt] || []).forEach(function (f) { try { f(payload); } catch (e) {} }); };
 
+  /* 页面级订阅：切页时统一摘掉，不然来回切几次就会挂一堆已失效的回调 */
+  var scopedListeners = [];
+  SI.onScoped = function (evt, fn) { SI.on(evt, fn); scopedListeners.push([evt, fn]); };
+  SI.clearScoped = function () {
+    scopedListeners.forEach(function (p) { SI.off(p[0], p[1]); });
+    scopedListeners = [];
+  };
+
   /* ------------------------------------------------------ polling */
+  /**
+   * 轮询。用户在设置里关掉「自动刷新」后，这里只保留定时器、不再发请求，
+   * 重新打开时下一次 tick 会自动恢复，不用刷新页面。
+   */
   SI.poll = function (key, fn, ms) {
     SI.stopPoll(key);
     var alive = true, timer = null;
     var tick = async function () {
       if (!alive) return;
+      if (document.hidden || state.autoRefresh === false) { timer = setTimeout(tick, ms); return; }
       try { await fn(); } catch (e) {}
       if (alive) timer = setTimeout(tick, ms);
     };
@@ -150,6 +252,7 @@
   };
   SI.stopPoll = function (key) { if (polls[key] && polls[key].stop) polls[key].stop(); delete polls[key]; };
   SI.stopAllPolls = function () { Object.keys(polls).forEach(SI.stopPoll); };
+  SI.pollKeys = function () { return Object.keys(polls); };
 
   /* ------------------------------------------------------ utils */
   SI.qs = function (sel, root) { return (root || document).querySelector(sel); };
@@ -222,7 +325,7 @@
     var h1 = 300 + (h % 56), h2 = (h1 + 42) % 360;
     var bg = 'linear-gradient(140deg, hsl(' + h1 + ',54%,56%), hsl(' + h2 + ',52%,46%))';
     var letter = '<span style="position:absolute;inset:0;display:grid;place-items:center">' + SI.esc(SI.initial(name)) + '</span>';
-    var img = (!url || state.demo) ? '' :
+    var img = (!url) ? '' :
       '<img src="' + SI.esc(url) + '" alt="' + SI.esc(name) + '" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.remove()">';
     return '<span class="avatar ' + (cls || '') + '" style="background:' + bg + ';position:relative;overflow:hidden">' + letter + img + '</span>';
   };
@@ -288,17 +391,19 @@
   };
 
   /* ------------------------------------------------------ toast */
-  SI.toast = function (message, type) {
+  /* ms 可选：需要用户读清楚的原因（比如「为什么点了没声音」）用长一点的停留 */
+  SI.toast = function (message, type, ms) {
     var host = SI.qs('#toast-host');
     if (!host) return;
     var el = document.createElement('div');
     el.className = 'toast ' + (type || '');
     el.textContent = message;
     host.appendChild(el);
+    var life = ms || (type === 'error' ? 4200 : 2800);
     setTimeout(function () {
       el.style.transition = '.25s'; el.style.opacity = '0'; el.style.transform = 'translateY(8px)';
       setTimeout(function () { if (el.parentNode) el.parentNode.removeChild(el); }, 260);
-    }, type === 'error' ? 4200 : 2800);
+    }, life);
   };
 
   /* ------------------------------------------------------ domain maps */
@@ -351,15 +456,34 @@
   ];
 
   /* ------------------------------------------------------ theme */
+  /* 主题色与 <head> 里的内联脚本保持一致：那段脚本先落地一次，避免深色用户看到浅色闪帧 */
+  SI.THEME_COLOR = { light: '#FBEFF5', dark: '#1E1321' };
+
   SI.applyTheme = function () {
     var t = state.theme === 'dark' ? 'dark' : 'light';
-    document.documentElement.setAttribute('data-theme', t);
+    var root = document.documentElement;
+    if (root.getAttribute('data-theme') !== t) root.setAttribute('data-theme', t);
+    /* 让滚动条、原生控件、输入框也跟着变深，否则深色页面里会闪出白色部件 */
+    root.style.colorScheme = t;
     var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute('content', t === 'dark' ? '#241725' : '#FBEFF5');
+    if (meta) meta.setAttribute('content', SI.THEME_COLOR[t]);
   };
   SI.toggleTheme = function () {
     state.theme = state.theme === 'light' ? 'dark' : 'light';
     SI.save(); SI.applyTheme(); SI.emit('theme', state.theme);
   };
+  SI.setTheme = function (t) {
+    state.theme = t === 'dark' ? 'dark' : 'light';
+    SI.save(); SI.applyTheme(); SI.emit('theme', state.theme);
+  };
   SI.applyTheme();
+
+  /* 另一个标签页改了外观，这边跟着变，不用手动刷新 */
+  window.addEventListener('storage', function (e) {
+    if (e.key !== KEY) return;
+    var next = load();
+    var changed = next.theme !== state.theme;
+    Object.keys(next).forEach(function (k) { state[k] = next[k]; });
+    if (changed) { SI.applyTheme(); SI.emit('theme', state.theme); }
+  });
 })();

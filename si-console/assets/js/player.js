@@ -1,8 +1,7 @@
 /* ============================================================
    点歌台 · 本机网页播放器
-   点歌目标不在线时，服务端会拒绝；这时改由网页自己播这首歌。
-   真实模式用歌曲直链（Audio），演示模式用 Web Audio 合成一段柔和和弦，
-   两种情况都不依赖外网音频文件，也不会因为 403 让功能看起来是坏的。
+   只在歌曲带真实 http(s) 直链时播放；拿不到直链就明确失败，
+   不再用合成音假装播放。
    ============================================================ */
 (function () {
   'use strict';
@@ -12,7 +11,7 @@
     song: null, playing: false, elapsed: 0, duration: 240000,
     source: '', reason: '', volume: .7, error: ''
   };
-  var audio = null, ctx = null, master = null, voices = [];
+  var audio = null;
   var timer = null, startedAt = 0, baseElapsed = 0;
 
   SI.webPlayerState = function () { return Object.assign({}, st); };
@@ -20,7 +19,14 @@
 
   function tick() {
     if (!st.playing) return;
-    st.elapsed = baseElapsed + (Date.now() - startedAt);
+    /* 有真实音频时以 audio.currentTime 为准，进度条不会和听到的声音错开；
+       没有音频对象（还没开始播）才用本地计时。 */
+    if (audio && audio.src && isFinite(audio.currentTime) && !audio.paused) {
+      st.elapsed = Math.round(audio.currentTime * 1000);
+      baseElapsed = st.elapsed; startedAt = Date.now();
+    } else {
+      st.elapsed = baseElapsed + (Date.now() - startedAt);
+    }
     if (st.elapsed >= st.duration) {
       st.elapsed = st.duration;
       stopAll();
@@ -34,87 +40,61 @@
   }
   function stopTimer() { if (timer) { clearInterval(timer); timer = null; } }
 
-  /* ------------------------------------------------------ 演示音源 */
-  function ensureCtx() {
-    var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return null;
-    if (!ctx) {
-      ctx = new AC();
-      master = ctx.createGain();
-      master.gain.value = 0;
-      master.connect(ctx.destination);
-    }
-    if (ctx.state === 'suspended' && ctx.resume) ctx.resume();
-    return ctx;
-  }
-  function demoStopNodes() {
-    if (!ctx || !master) return;
-    var now = ctx.currentTime;
-    try { master.gain.cancelScheduledValues(now); master.gain.setTargetAtTime(0, now, .08); } catch (e) {}
-    voices.forEach(function (v) {
-      try { v.o.stop(now + .3); } catch (e) {}
-      try { v.l.stop(now + .3); } catch (e) {}
+  function ensureAudio() {
+    if (audio) return audio;
+    audio = new Audio();
+    audio.preload = 'auto';
+    audio.addEventListener('ended', function () { stopAll(); emit(); });
+    /* 直链歌曲进来时没有时长，读到元数据后换成真实时长 */
+    audio.addEventListener('loadedmetadata', function () {
+      if (isFinite(audio.duration) && audio.duration > 0) st.duration = Math.round(audio.duration * 1000);
+      emit();
     });
-    voices = [];
-  }
-  function demoStart() {
-    var c = ensureCtx();
-    if (!c) return false;
-    demoStopNodes();
-    var now = c.currentTime;
-    master.gain.cancelScheduledValues(now);
-    master.gain.setValueAtTime(0, now);
-    master.gain.linearRampToValueAtTime(.035 * st.volume, now + .6);
-    var freqs = [261.63, 329.63, 392.00, 523.25];
-    var levels = [.5, .32, .26, .14];
-    voices = freqs.map(function (f, i) {
-      var o = c.createOscillator(), g = c.createGain();
-      o.type = 'sine'; o.frequency.value = f; g.gain.value = levels[i];
-      o.connect(g); g.connect(master); o.start();
-      var lfo = c.createOscillator(), lg = c.createGain();
-      lfo.frequency.value = .12 + i * .03; lg.gain.value = .06;
-      lfo.connect(lg); lg.connect(g.gain); lfo.start();
-      return { o: o, g: g, l: lfo };
+    audio.addEventListener('error', function () {
+      if (!st.playing) return;
+      st.playing = false;
+      st.error = '这首没有可播放的直链';
+      stopTimer();
+      emit();
     });
-    return true;
+    return audio;
   }
 
-  /* ------------------------------------------------------ 真实直链 */
-  function fallbackToDemo() {
-    st.source = '本机播放 · 演示音源';
-    st.error = '音频直链不可用，已切到本机演示音';
-    if (demoStart()) { st.playing = true; startTimer(); }
-    else { st.playing = false; st.error = '浏览器不支持音频播放'; }
-    emit();
-  }
   function urlStart(url) {
     try {
-      if (!audio) {
-        audio = new Audio();
-        audio.preload = 'auto';
-        audio.addEventListener('ended', function () { stopAll(); emit(); });
-        audio.addEventListener('error', function () { if (st.playing) fallbackToDemo(); });
-      }
-      audio.volume = st.volume;
-      audio.src = url;
-      var p = audio.play();
-      if (p && p.catch) p.catch(function () { fallbackToDemo(); });
+      var a = ensureAudio();
+      a.volume = st.volume;
+      a.src = url;
+      var p = a.play();
+      if (p && p.catch) p.catch(function () {
+        st.playing = false;
+        st.error = '浏览器没能播放这首（直链可能失效或需要登录）';
+        stopTimer();
+        emit();
+      });
       return true;
-    } catch (e) { return false; }
+    } catch (e) {
+      return false;
+    }
   }
   function urlPause() { if (audio) { try { audio.pause(); } catch (e) {} } }
   function urlResume() {
-    if (audio && audio.src) {
-      var p = audio.play();
-      if (p && p.catch) p.catch(function () { fallbackToDemo(); });
-    }
+    if (!audio || !audio.src) return false;
+    var p = audio.play();
+    if (p && p.catch) p.catch(function () {
+      st.playing = false;
+      st.error = '浏览器没能继续播放';
+      stopTimer();
+      emit();
+    });
+    return true;
   }
   function stopAll() {
-    urlPause(); demoStopNodes(); stopTimer();
+    urlPause();
+    stopTimer();
     st.playing = false;
   }
 
-  /* ------------------------------------------------------ 对外接口 */
   SI.webPlay = function (song, reason) {
     if (!song) return false;
     stopAll();
@@ -128,46 +108,78 @@
     st.reason = reason || '';
     st.source = reason || '本机播放';
 
-    if (SI.state.demo) {
-      st.source = '本机播放 · 演示音源';
-      if (demoStart()) { st.playing = true; startTimer(); }
-      else st.error = '浏览器不支持音频播放';
-    } else if (song.url && /^https?:\/\//i.test(song.url)) {
-      st.source = '本机播放 · 音频直链';
-      if (urlStart(song.url)) { st.playing = true; startTimer(); }
-      else fallbackToDemo();
+    if (!song.url || !/^https?:\/\//i.test(song.url)) {
+      st.playing = false;
+      st.error = '这首没有可播放的直链';
+      emit();
+      return false;
+    }
+    st.source = '本机播放 · 音频直链';
+    if (urlStart(song.url)) {
+      st.playing = true;
+      startTimer();
     } else {
-      fallbackToDemo();
+      st.playing = false;
+      st.error = '浏览器不支持音频播放';
     }
     emit();
     return st.playing;
   };
+
   SI.webToggle = function () {
     if (!st.song) return false;
     if (st.playing) {
       baseElapsed = st.elapsed;
       stopAll();
-    } else {
-      if (SI.state.demo) { if (demoStart()) { st.playing = true; startTimer(); } }
-      else { urlResume(); st.playing = true; startTimer(); }
+    } else if (st.song.url) {
+      if (urlResume()) { st.playing = true; startTimer(); }
     }
     emit();
     return st.playing;
   };
-  SI.webStop = function () { stopAll(); st.elapsed = 0; baseElapsed = 0; emit(); };
+
+  SI.webStop = function () {
+    stopAll();
+    st.elapsed = 0; baseElapsed = 0;
+    if (audio) { try { audio.currentTime = 0; } catch (e) {} }
+    emit();
+  };
+
+  /**
+   * 叉掉本机播放：停掉声音并把状态清干净，
+   * 侧栏回到「现在没有歌在放」。和「停止」的区别是连歌都不留了。
+   */
+  SI.webClear = function () {
+    stopAll();
+    if (audio) {
+      try {
+        audio.pause();
+        audio.removeAttribute('src');
+        audio.load();
+      } catch (e) {}
+    }
+    st.song = null;
+    st.playing = false;
+    st.elapsed = 0; baseElapsed = 0;
+    st.duration = 0;
+    st.source = ''; st.reason = ''; st.error = '';
+    emit();
+    return true;
+  };
+
   SI.webSeek = function (ratio) {
     if (!st.song) return;
     st.elapsed = Math.max(0, Math.min(st.duration, st.duration * Number(ratio || 0)));
     baseElapsed = st.elapsed; startedAt = Date.now();
-    if (audio && audio.duration && !SI.state.demo) {
+    if (audio) {
       try { audio.currentTime = st.elapsed / 1000; } catch (e) {}
     }
     emit();
   };
+
   SI.webVolume = function (v) {
     st.volume = Math.max(0, Math.min(1, Number(v)));
     if (audio) audio.volume = st.volume;
-    if (ctx && master) { try { master.gain.setTargetAtTime(.035 * st.volume, ctx.currentTime, .05); } catch (e) {} }
     emit();
   };
 })();

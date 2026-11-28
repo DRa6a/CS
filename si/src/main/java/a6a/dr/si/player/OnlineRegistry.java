@@ -61,6 +61,15 @@ public final class OnlineRegistry {
 		return ONLINE.size();
 	}
 
+	/** 装了 Cu、真的能收歌的在线玩家数。点歌前用它判断「有没有人能听到」。 */
+	public static int countWithCu() {
+		int n = 0;
+		for (Info info : ONLINE.values()) {
+			if (info.hasCu()) n++;
+		}
+		return n;
+	}
+
 	public static void clear() {
 		ONLINE.clear();
 		BY_NAME.clear();

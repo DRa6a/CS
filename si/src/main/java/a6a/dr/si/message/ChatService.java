@@ -66,6 +66,31 @@ public final class ChatService {
 		return list;
 	}
 
+	/**
+	 * {@code beforeId} 之前的若干行（不含 {@code beforeId}），按时间正序。
+	 *
+	 * <p>网页往上翻要「更早的消息」，用消息 id 当游标比 offset 稳：
+	 * 翻页期间来了新消息也不会重复或跳行。{@code beforeId <= 0} 表示不限，取最后 limit 行。</p>
+	 */
+	public synchronized List<Line> olderThan(int limit, long beforeId) {
+		List<Line> picked = new ArrayList<>();
+		for (Line line : lines) {
+			if (beforeId > 0 && parseId(line.id) >= beforeId) continue;
+			picked.add(line);
+		}
+		if (picked.isEmpty()) return new ArrayList<>();
+		int keep = Math.max(1, Math.min(limit, picked.size()));
+		return new ArrayList<>(picked.subList(picked.size() - keep, picked.size()));
+	}
+
+	private static long parseId(String id) {
+		try {
+			return Long.parseLong(id);
+		} catch (NumberFormatException e) {
+			return 0L;
+		}
+	}
+
 	public synchronized int size() {
 		return lines.size();
 	}

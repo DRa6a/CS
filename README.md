@@ -202,7 +202,15 @@ git clone https://github.com/DRa6a/CS.git
   "lyricsScale": 1.0,
   "lyricsOpacity": 0.85,
   "lyricsShowBackground": true,
-  "mentionEnabled": true
+  "mentionEnabled": true,
+  "mentionHighlight": true,
+  "mentionHighlightSeconds": 6.0,
+  "mentionBlink": true,
+  "mentionHighlightColor": "gold",
+  "mentionSound": true,
+  "mentionSoundVolume": 0.7,
+  "mentionSoundId": "cu:mention",
+  "mentionAvatar": "auto"
 }
 ```
 
@@ -217,6 +225,30 @@ git clone https://github.com/DRa6a/CS.git
 - `lyricsPosition`：`bottom` / `center` / `top`；`lyricsScale` 字号 0.75~2.0；`lyricsOpacity` 透明度 0.2~1.0
 - `lyricsShowBackground`：歌词半透明底（单行当前歌词，有翻译时两行，不滚动）
 - `mentionEnabled`：聊天框输入 `@` 自动补全在线玩家名（带头像）
+- `mentionHighlight`：**被 @ 时高亮**——消息里 `@你的名字` 会换成醒目颜色，从消息到达算起持续 `mentionHighlightSeconds` 秒（1~30）
+- `mentionBlink`：高亮期间是否闪烁（同色相明暗脉动，不会改变字宽，整行不会抖）
+- `mentionHighlightColor`：`gold` / `yellow` / `aqua` / `green` / `red` / `pink`
+- `mentionSound` / `mentionSoundVolume`：被 @ 时响一声，音量 0~1
+- `mentionSoundId`：提示音用哪个声音 id，默认 `cu:mention`。这个 id 对应模组自己的 `assets/cu/sounds.json`，**资源包覆盖它就能换提示音**（见下）
+- `mentionAvatar`：聊天栏里 `@在线玩家` 时在该行左侧画被 @ 者的头像
+  - `auto`（默认）：只在检测到「聊天头像」类模组（Chat Heads 等）时才画，避免和它重复
+  - `always`：总是画；`off`：不画
+
+#### 换掉提示音（资源包）
+
+提示音走模组自己的声音事件 `cu:mention`，定义在 jar 里的 `assets/cu/sounds.json`。资源包覆盖同名文件即可，不用改模组：
+
+```json
+{
+  "mention": {
+    "subtitle": "cu.subtitle.mention",
+    "sounds": [{ "name": "yourpack:mention", "volume": 1.0, "pitch": 1.0 }]
+  }
+}
+```
+
+把上面的内容放进资源包的 `assets/cu/sounds.json`，再把自己的 `mention.ogg` 放到 `assets/yourpack/sounds/mention.ogg` 就行（路径按 `name` 写）。
+也可以只改默认音效的音量/音高，或换成任意已注册的声音 id；不想动资源包的话，直接在 `cu.json` 里改 `mentionSoundId` 也能换。
 
 ### 客户端增强
 
@@ -226,9 +258,20 @@ git clone https://github.com/DRa6a/CS.git
 - **新歌处理**：正在播的时候又有人点歌，可选「播完再放」或「立即切歌」（见 `onNewSong`）
 - **状态口径**：网页上的「播放中 / 排队中 / 已播完 / 已切歌 / 已离线」由各客户端回报聚合而成——全服播放时按接收者分别记状态，有人在播就是播放中（多人时显示人数），没人播但还有人排队就是排队中，全部有结局才算播完。被打断的歌会报「已切歌」，不会一直挂在「播放中」
 - **人走了怎么办**：听着歌退出服务器时客户端已经发不出状态回报，由服务端在玩家断线时补一个「已离线」终态——这条歌不会永远挂在「播放中 / 排队中」
+- **歌曲时间轴（默认快捷键 `=`）**：按 `=` 打开 / 收起，改键在「选项 → 控制 → Cu · 点歌台」。横轴按播放顺序铺开「正在播放 + 整条待播队列」：
+  - 拖动卡片松手即时重排队列（拖到队首 = 立刻改播那首；把正在播的往后拖 = 跳过它并放回新位置，不会丢歌）
+  - 卡片右上角 `×` 移出队列，移掉正在播的就接着播下一首；被移出的歌会向网页回报「已切歌」，不会一直挂在「播放中 / 排队中」
+  - 「暂停 / 继续」按钮或界面里按空格暂停：停住声卡线路并冻结歌词计时，恢复时不丢缓冲；「定位当前」把正在播的卡片拉回视野中间，滚轮 / 空白处拖动可左右浏览
+  - 打开界面、切歌、有人点歌或队列变动时，自动重建列表并把正在播放的卡片居中高亮，暂停状态与已播时长同步刷新；这个界面不会暂停单人游戏
 - **歌词 HUD**：单行字幕（只显示当前歌词，有官方翻译时加一行），位置/字号/透明度/翻译可配，不滚动
 - **歌词来源**：不占服务端带宽——Cu 直接从 Si 下发的音频直链里抠出网易云歌曲 id（`...?id=123.mp3`），在客户端自己拉 `/api/song/lyric`（原词 + 官方翻译）；直链没有 id 时按 歌名+歌手 搜一次，带缓存
 - **@ 补全**：聊天框输入 `@` 弹出带头像的在线玩家候选，方向键切换、Tab/回车确认、鼠标点击插入（匹配逻辑复用 MojiDrop）
+- **被 @ 提醒**：消息里 `@你的名字` 会高亮一段时间（可闪烁）+ 提示音，时长/颜色/音量/声音 id 都能调，配置页里还有「试听」
+  - 高亮是在聊天行真正的文本来源 `GuiMessage.Line#content()` 上改的，背景、文字、命中框三趟绘制共用一份，看到的就是点得到的
+  - 只认整名：`@Alex` 不会命中 `@Alexander`，也不区分大小写
+  - 提示音是模组自己的声音事件 `cu:mention`，资源包覆盖 `assets/cu/sounds.json` 就能换（见上文）
+- **聊天行 @ 头像**：消息里 `@在线玩家` 时，那一行左侧画出被 @ 者的头像，文字自动右移；`auto` 模式下只在装了聊天头像模组时才画，避免和它叠两层
+  - 头像和文字共用同一套坐标与缩放，命中框也跟着右移，不会出现「字挪了、点击区没挪」
 - **与 MojiDrop 共存**：两者都混入 `ChatScreen`，但注入点错开，不会互相覆盖
   - **@ 提人**：两边都实现了，MojiDrop 把候选写进原版建议槽、Cu 是自绘头像面板，同时开会叠出两套列表。Cu 的 `CommandSuggestionsMixin` 在自绘面板激活时压掉原版列表，只保留带头像的那一套
   - **颜文字补全**：MojiDrop 的逻辑，正常可用。但它在 `onEdited` 里判断「文本以空格结尾」就发请求，而 Cu 插入 `@名字 ` 恰好以空格结尾——Cu 的 `ChatScreenMixin` 用 `rewriting` 标记 + `priority 500` 抢先取消这次回调，避免选完玩家名又弹出一批颜文字候选
@@ -457,6 +500,8 @@ cd cu && ./gradlew build     # cu/build/libs/cu-1.0.0.jar
 | 新的游戏内指令 | `si/.../command/SiCommand.java` |
 | 新的配置项 | `si/.../SiConfig.java` 加字段（`normalize()` 里补默认值），`/si.json` 自动出现 |
 | 播放行为（淡入、循环、跳转…） | `cu/.../audio/AudioEngine.java` |
+| 队列排序 / 移除 / 暂停 | `cu/.../audio/AudioEngine.java` 的 `tracks()` / `reorder()` / `remove()` / `setPaused()`，界面按 `revision()` 增量刷新 |
+| 客户端快捷键 / 游戏内界面 | `cu/.../input/CuKeys.java`（注册）+ `cu/.../timeline/TimelineScreen.java`（时间轴） |
 | 网页样式 / 交互 | `si/src/main/resources/assets/si/web/`（改完记得把 `index.html` 里的 `?v=` 版本号 +1，否则浏览器吃缓存） |
 
 约定：
@@ -473,6 +518,7 @@ cd cu && ./gradlew build     # cu/build/libs/cu-1.0.0.jar
 - [ ] 多服务器共用一套网页（现在一个服务端一个实例）
 - [x] 客户端 HUD 显示当前曲目与进度
 - [x] 歌词显示（单行字幕，含官方翻译，不滚动）
+- [x] 歌曲时间轴：拖拽重排 / 移除 / 暂停 / 自动定位当前曲目
 - [ ] 歌词逐字 / 卡拉 OK 高亮
 
 

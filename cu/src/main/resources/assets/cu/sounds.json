@@ -1,0 +1,12 @@
+{
+  "mention": {
+    "subtitle": "cu.subtitle.mention",
+    "sounds": [
+      {
+        "name": "minecraft:block.note_block.pling",
+        "volume": 1.0,
+        "pitch": 1.35
+      }
+    ]
+  }
+}

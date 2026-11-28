@@ -68,6 +68,45 @@ public final class CuConfig {
 	/** 聊天框输入 @ 是否自动补全玩家名 */
 	public boolean mentionEnabled = true;
 
+	/** 被 @ 时高亮「@ + 名字」 */
+	public boolean mentionHighlight = true;
+	/** 高亮持续秒数（从消息到达算起） */
+	public float mentionHighlightSeconds = 6.0f;
+	/** 高亮是否闪烁 */
+	public boolean mentionBlink = true;
+	/** 高亮颜色取值 */
+	public static final List<String> MENTION_COLORS = List.of("gold", "yellow", "aqua", "green", "red", "pink");
+	/** 高亮颜色 */
+	public String mentionHighlightColor = "gold";
+	/** 被 @ 时是否播放提示音 */
+	public boolean mentionSound = true;
+	/** 提示音音量 0 ~ 1 */
+	public float mentionSoundVolume = 0.7f;
+	/**
+	 * 提示音的声音 id。默认 {@code cu:mention}，走模组自己的声音事件，
+	 * 资源包覆盖 {@code assets/cu/sounds.json} 就能换掉；也可以填别的已注册声音 id。
+	 */
+	public String mentionSoundId = "cu:mention";
+
+	/** 聊天栏 @ 头像取值 */
+	public static final String AVATAR_AUTO = "auto";
+	public static final String AVATAR_ALWAYS = "always";
+	public static final String AVATAR_OFF = "off";
+	public static final List<String> AVATAR_MODES = List.of(AVATAR_AUTO, AVATAR_ALWAYS, AVATAR_OFF);
+
+	/**
+	 * 聊天栏里 @ 了在线玩家时，在那一行左侧画被 @ 者的头像：
+	 * <ul>
+	 *   <li>{@code auto}：只在检测到聊天头像模组时画（避免和它重复）</li>
+	 *   <li>{@code always}：总是画</li>
+	 *   <li>{@code off}：不画</li>
+	 * </ul>
+	 */
+	public String mentionAvatar = AVATAR_AUTO;
+
+	/** 是否已把时间轴旧默认键 M 一次性迁移为 =（老 options.txt 会保留旧绑定） */
+	public boolean timelineKeyMigrated = false;
+
 	public static Path file() {
 		return FabricLoader.getInstance().getConfigDir().resolve("cu.json");
 	}
@@ -95,6 +134,13 @@ public final class CuConfig {
 		if (onNewSong == null || !NEW_SONG_MODES.contains(onNewSong)) onNewSong = NEW_SONG_QUEUE;
 		lyricsScale = Math.max(0.75f, Math.min(2.0f, lyricsScale));
 		lyricsOpacity = Math.max(0.2f, Math.min(1.0f, lyricsOpacity));
+		mentionHighlightSeconds = Math.max(1f, Math.min(60f, mentionHighlightSeconds));
+		mentionSoundVolume = Math.max(0f, Math.min(1f, mentionSoundVolume));
+		if (mentionSoundId == null || mentionSoundId.isBlank()) mentionSoundId = "cu:mention";
+		if (mentionHighlightColor == null || !MENTION_COLORS.contains(mentionHighlightColor)) {
+			mentionHighlightColor = "gold";
+		}
+		if (mentionAvatar == null || !AVATAR_MODES.contains(mentionAvatar)) mentionAvatar = AVATAR_AUTO;
 	}
 
 	public void save() {
