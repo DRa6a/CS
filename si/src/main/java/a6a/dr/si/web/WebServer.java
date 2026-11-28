@@ -333,6 +333,7 @@ public final class WebServer {
 			case "/api/netease/cookie" -> apiNeteaseCookie(exchange);
 			case "/api/netease/logout" -> apiNeteaseLogout(exchange);
 			case "/api/players" -> apiPlayers(exchange);
+			case "/api/webplayers" -> apiWebPlayers(exchange);
 			case "/api/search" -> apiSearch(exchange);
 			case "/api/playlists" -> apiPlaylists(exchange);
 			case "/api/playlist" -> apiPlaylist(exchange);
@@ -669,6 +670,27 @@ public final class WebServer {
 		body.addProperty("online", OnlineRegistry.size());
 		body.addProperty("canHear", OnlineRegistry.countWithCu());
 		sendJsonCacheable(exchange, body);
+	}
+
+	/** 网页在线玩家（给客户端 TAB 列表用；客户端与网页同时在线时客户端优先） */
+	private void apiWebPlayers(HttpExchange exchange) throws IOException {
+		SessionStore.Session session = session(exchange);
+		if (session == null) {
+			sendError(exchange, 401, "请先登录");
+			return;
+		}
+		JsonArray array = new JsonArray();
+		for (SessionStore.WebPlayer player : SiCore.sessions().webPlayers()) {
+			JsonObject item = new JsonObject();
+			item.addProperty("name", player.name());
+			item.addProperty("uuid", player.uuid());
+			item.addProperty("lastSeen", player.lastSeen());
+			array.add(item);
+		}
+		JsonObject body = ok();
+		body.add("players", array);
+		body.addProperty("startedAt", SiCore.startedAt);
+		sendJson(exchange, 200, body);
 	}
 
 	private void apiSearch(HttpExchange exchange) throws IOException {
