@@ -206,12 +206,29 @@ public final class WebServer {
 				};
 				return body == null ? null : GSON.toJson(body);
 			}
+
+			@Override
+			public long version(String kind) {
+				return switch (kind) {
+					case "entries", "playing" -> SiCore.requests().version();
+					case "chat" -> SiCore.chat().version();
+					case "players" -> OnlineRegistry.version();
+					case "events" -> SiCore.events().latest();
+					default -> 0L;
+				};
+			}
 		};
 	}
 
+	/** 内置点歌台的文件清单（与 si-console 保持一致，嵌套资源也要显式列出） */
+	private static final List<String> BUILTIN_ASSETS = List.of(
+			"index.html", "chat.html", "settings.html", "api.html",
+			"assets/css/app.css",
+			"assets/js/core.js", "assets/js/player.js", "assets/js/shell.js", "assets/js/app.js");
+
 	private void loadAssets() {
 		if (!config.serveBuiltinPage) return;
-		for (String name : List.of("index.html", "app.css", "app.js")) {
+		for (String name : BUILTIN_ASSETS) {
 			try (InputStream in = WebServer.class.getResourceAsStream("/assets/si/web/" + name)) {
 				if (in == null) {
 					Si.LOGGER.error("缺少网页资源: {}", name);
@@ -346,7 +363,13 @@ public final class WebServer {
 			}
 			return;
 		}
-		String name = (path.isEmpty() || path.equals("/")) ? "index.html" : path.substring(1);
+		String name = switch (path) {
+			case "", "/" -> "index.html";
+			case "/chat" -> "chat.html";
+			case "/settings" -> "settings.html";
+			case "/api" -> "api.html";
+			default -> path.substring(1);
+		};
 		if (name.contains("..")) {
 			exchange.sendResponseHeaders(404, -1);
 			return;
@@ -1250,6 +1273,9 @@ public final class WebServer {
 		for (RequestLog.PlayingClient client : clients) {
 			JsonObject item = new JsonObject();
 			item.addProperty("uuid", client.uuid() == null ? "" : client.uuid().toString());
+			// 侧栏悬停头像要名字：优先在线表，掉线后仍能显示历史名字
+			OnlineRegistry.Info info = OnlineRegistry.get(client.uuid());
+			item.addProperty("name", info == null ? "" : info.name());
 			item.addProperty("requestId", client.requestId());
 			item.addProperty("title", client.title());
 			item.addProperty("artist", client.artist());
@@ -1547,6 +1573,13 @@ public final class WebServer {
 		server.addProperty("online", OnlineRegistry.size());
 		server.addProperty("allowBroadcast", config.allowBroadcast);
 		server.addProperty("startedAt", SiCore.startedAt);
+		// 网页设置页用它填充解析服务默认地址；用户改了只影响自己的浏览器，不改服务器配置
+		JsonObject parse = new JsonObject();
+		parse.addProperty("enabled", config.externalMusicEnabled);
+		parse.addProperty("base", config.externalParseBase == null ? "" : config.externalParseBase);
+		parse.addProperty("mode", config.externalParseMode);
+		parse.addProperty("proxyBase", config.externalProxyBase == null ? "" : config.externalProxyBase);
+		server.add("parse", parse);
 		return server;
 	}
 

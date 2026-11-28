@@ -1,266 +1,120 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
-<meta charset="utf-8">
+<meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#06070d">
-<title>点歌台</title>
-<link rel="stylesheet" href="/app.css?v=20261102c">
+<meta name="theme-color" content="#FBEFF5">
+<script>
+/* 在样式表之前把主题落到 <html> 上，深色用户刷新时不会先闪一帧浅色 */
+(function () {
+  try {
+    var s = JSON.parse(localStorage.getItem('si_console_state_v2') || '{}');
+    var t = s.theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+    document.documentElement.style.colorScheme = t;
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute('content', t === 'dark' ? '#1E1321' : '#FBEFF5');
+  } catch (e) {}
+})();
+</script>
+<title>点歌 · 点歌台</title>
+<link rel="stylesheet" href="assets/css/app.css?v=39">
 </head>
-<body>
+<body data-page="request">
+<header class="app-header" id="appHeader"></header>
 
-<!-- 液态极光背景 -->
-<div class="aurora" aria-hidden="true">
-	<span class="blob b1"></span>
-	<span class="blob b2"></span>
-	<span class="blob b3"></span>
-	<span class="blob b4"></span>
-</div>
-<div class="grain" aria-hidden="true"></div>
+<main class="wrap">
+  <div class="page-head">
+    <h1>点歌</h1>
+  </div>
 
-<div class="shell">
+  <div class="request-tabs" id="requestTabs">
+    <button class="chip active" data-tab="search">搜索音乐</button>
+    <button class="chip" data-tab="liked">我喜欢的</button>
+    <button class="chip" data-tab="playlist">歌单</button>
+  </div>
 
-	<header class="topbar glass">
-		<div class="brand">
-			<span class="brand-mark">
-				<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-					<circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="1.6"/>
-					<circle cx="12" cy="12" r="2.4" fill="currentColor"/>
-					<path d="M12 6.6a5.4 5.4 0 0 1 5.4 5.4" fill="none" stroke="currentColor"
-						stroke-width="1.6" stroke-linecap="round" opacity=".55"/>
-				</svg>
-			</span>
-			<span class="brand-text">
-				<strong id="serverTitle">我的世界服务器</strong>
-				<small>点歌台</small>
-			</span>
-		</div>
+  <div class="tab-content" data-content="search">
+  <section class="card solid">
+    <div class="search-box">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input class="input" id="searchInput" placeholder="搜歌名、歌手，或粘贴歌曲号" autocomplete="off">
+      <button class="btn btn-primary" id="btnSearch">搜索</button>
+    </div>
+    <div class="row wrap" style="margin-top:14px;gap:14px;align-items:flex-end">
+      <div style="min-width:180px;flex:1">
+        <label for="requestTarget" class="field-label">放给谁听</label>
+        <select class="select" id="requestTarget"><option value="self">只放给我自己听</option></select>
+      </div>
+      <div class="small dim" id="searchMeta"></div>
+    </div>
+    <div class="hint-line" id="requestHint" hidden></div>
+  </section>
 
-		<div class="topbar-right">
-			<span class="pill" id="onlineBadge">在线 0</span>
-			<div class="user" id="userBox" hidden>
-				<img id="avatar" class="avatar" alt="">
-				<span id="userName" class="uname"></span>
-				<button id="settingsBtn" class="icon-btn" title="账号设置" aria-label="账号设置">
-					<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-						<circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="1.7"/>
-						<path d="M12 3.6v2.2M12 18.2v2.2M4.8 7.9l1.9 1.1M17.3 15l1.9 1.1M4.8 16.1l1.9-1.1M17.3 9l1.9-1.1"
-							stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
-					</svg>
-				</button>
-				<button id="logoutBtn" class="icon-btn" title="退出登录" aria-label="退出登录">
-					<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-						<path d="M15 4.5h3a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-3M10.5 16.5 15 12l-4.5-4.5M15 12H4"
-							fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"
-							stroke-linejoin="round"/>
-					</svg>
-				</button>
-			</div>
-		</div>
-	</header>
+  <section class="section">
+    <div class="section-head">
+      <h2>搜索结果</h2>
+      <span class="spacer"></span>
+      <button class="btn btn-sm btn-ghost" id="clearSearch">清空</button>
+    </div>
+    <div class="card solid list-scroll" id="searchResults">
+      <div class="empty"><span class="big">♫</span>输入歌名或歌手开始搜索</div>
+    </div>
+  </section>
+  </div><!-- /搜索 tab -->
 
-	<!-- ============ 登录 ============ -->
-	<section class="view auth" id="authView">
-		<div class="glass card auth-card">
-			<div class="auth-head">
-				<div class="disc"><span></span></div>
-				<h1>点歌台</h1>
-				<p class="sub" id="serverSub">登录后即可为游戏里的玩家点歌</p>
-			</div>
+  <section class="section">
+    <details class="accordion">
+      <summary>用直链点歌</summary>
+      <div class="accordion-body">
+        <div class="row wrap" style="gap:10px;margin-top:16px">
+          <input class="input mono" id="rawUrl" placeholder="https://…/song.mp3" style="flex:2;min-width:220px" autocomplete="off">
+          <input class="input" id="rawName" placeholder="歌曲名（可选）" style="flex:1;min-width:140px" autocomplete="off">
+          <button class="btn btn-primary" id="btnRaw">点这首</button>
+        </div>
+      </div>
+    </details>
+  </section>
 
-			<form id="loginForm" class="form" autocomplete="on">
-				<label class="field">
-					<span>游戏名</span>
-					<input id="loginName" name="username" type="text" placeholder="你的 Minecraft 名字"
-						autocomplete="username" required>
-				</label>
-				<label class="field">
-					<span>密码</span>
-					<input id="loginPass" name="password" type="password" placeholder="进服时在聊天框设置的密码"
-						autocomplete="current-password" required>
-				</label>
-				<button class="btn primary block" type="submit">进入</button>
-				<p class="hint">还没设置密码？进服后按聊天栏提示，直接在聊天框输入即可。</p>
-			</form>
-		</div>
-	</section>
+  <div class="tab-content hidden" data-content="liked">
+  <section class="section" id="likedSection">
+    <div class="section-head">
+      <h2>我喜欢的音乐</h2>
+      <span class="spacer"></span>
+      <button class="btn btn-sm btn-primary" id="btnLiked">打开我的收藏</button>
+    </div>
+    <div class="song-grid" id="likedResults">
+      <div class="empty"><span class="big">♥</span>还没打开</div>
+    </div>
+    <div class="row" style="margin-top:14px">
+      <span class="small dim" id="likedMeta"></span>
+      <span class="spacer"></span>
+      <div class="pager" id="likedPager"></div>
+    </div>
+  </section>
+  </div><!-- /我喜欢的 tab -->
 
-	<!-- ============ 主界面 ============ -->
-	<section class="view main" id="mainView" hidden>
+  <div class="tab-content hidden" data-content="playlist">
+  <section class="section">
+    <div class="section-head"><h2>打开歌单</h2></div>
+    <div class="row wrap" style="gap:10px;margin-bottom:16px">
+      <input class="input" id="playlistId" placeholder="粘贴歌单链接或歌单号" style="flex:1;min-width:220px" autocomplete="off">
+      <button class="btn btn-primary" id="btnOpenPlaylist">打开歌单</button>
+      <input class="input" id="playlistSearch" placeholder="搜歌单" style="width:170px" autocomplete="off">
+    </div>
+    <div class="grid g4" id="playlistGrid"></div>
+  </section>
+  </div><!-- /歌单 tab -->
+</main>
 
-		<div class="glass targetbar">
-			<div class="target-left">
-				<span class="label">对象</span>
-				<label class="select-wrap">
-					<select id="targetSelect"></select>
-					<svg class="chev" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true">
-						<path d="m6 9 6 6 6-6" fill="none" stroke="currentColor" stroke-width="2"
-							stroke-linecap="round" stroke-linejoin="round"/>
-					</svg>
-				</label>
-			</div>
-			<p class="target-hint">点歌和发消息都会发给这个对象</p>
-		</div>
+<nav class="bottom-nav" id="bottomNav"></nav>
+<div id="sideRoot"></div>
+<div id="toast-host"></div>
+<div id="modalHost"></div>
 
-		<div class="grid">
-			<div class="col">
-
-				<section class="glass card hero">
-					<div class="card-head">
-						<h2>想听点什么</h2>
-						<button id="directBtn" class="btn link small">用直链点歌</button>
-					</div>
-
-					<div class="searchbar">
-						<svg class="s-icon" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-							<circle cx="11" cy="11" r="6.4" fill="none" stroke="currentColor" stroke-width="1.8"/>
-							<path d="m16 16 4.4 4.4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
-						</svg>
-						<input id="searchInput" type="search" placeholder="搜索歌曲、歌手…"
-							autocomplete="off" enterkeyhint="search">
-						<button id="searchBtn" class="btn primary small">搜索</button>
-					</div>
-
-					<div class="direct" id="directPanel" hidden>
-						<input id="directUrl" type="url" placeholder="https://…/song.mp3 音频直链">
-						<input id="directTitle" type="text" placeholder="歌曲名（可选）">
-						<button id="directSend" class="btn ghost small">点这首</button>
-					</div>
-				</section>
-
-				<button class="netease-tip glass" id="neteaseTip" hidden>
-					<span class="dot"></span>
-					<span id="neteaseTipText">未绑定网易云 · VIP 歌曲无法播放，点此绑定</span>
-				</button>
-
-				<section class="glass card list-card">
-					<div class="card-head" id="resultHead" hidden>
-						<h3>搜索结果</h3>
-						<button id="clearSearch" class="btn link small">清空</button>
-					</div>
-					<ul class="song-list" id="songList"></ul>
-				</section>
-			</div>
-
-			<aside class="col side">
-
-				<section class="glass card composer">
-					<div class="card-head">
-						<h3>发条消息</h3>
-						<span class="muted" id="msgHint"></span>
-					</div>
-					<textarea id="msgInput" class="msg-input" maxlength="120" rows="3"
-						placeholder="说点什么，会出现在对方的聊天栏里…"></textarea>
-					<div class="composer-foot">
-						<span class="counter" id="msgCount">0 / 120</span>
-						<button id="msgSend" class="btn primary small">发送</button>
-					</div>
-				</section>
-
-				<section class="glass card list-card chat-card">
-					<div class="card-head">
-						<h3>游戏内对话</h3>
-						<span class="muted" id="chatHint"></span>
-					</div>
-					<ul class="chat-list" id="chatList"></ul>
-				</section>
-
-				<section class="glass card list-card">
-					<div class="card-head">
-						<h3>最近点歌</h3>
-						<span class="muted" id="entriesHint"></span>
-					</div>
-					<ul class="entry-list" id="entryList"></ul>
-				</section>
-			</aside>
-		</div>
-
-		<p class="footer-hint">
-			游戏内可用 <code>/si volume 0-100</code> 调音量，<code>/si stop</code> 停止播放。
-		</p>
-	</section>
-</div>
-
-<!-- ============ 账号设置 ============ -->
-<div class="modal" id="settingsModal" hidden>
-	<div class="glass card modal-card">
-		<div class="modal-head">
-			<h2>账号设置</h2>
-			<button type="button" class="icon-btn" id="closeSettings" aria-label="关闭">
-				<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
-					<path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="1.9"
-						stroke-linecap="round"/>
-				</svg>
-			</button>
-		</div>
-		<p class="sub">密码改完立即生效，下次登录用新密码。</p>
-
-		<form id="passwordForm" class="form">
-			<label class="field">
-				<span>原密码</span>
-				<input id="oldPass" type="password" required autocomplete="current-password">
-			</label>
-			<label class="field">
-				<span>新密码</span>
-				<input id="newPass" type="password" minlength="6" required autocomplete="new-password">
-			</label>
-			<label class="field">
-				<span>确认新密码</span>
-				<input id="newPass2" type="password" minlength="6" required autocomplete="new-password">
-			</label>
-			<div class="modal-actions">
-				<button type="submit" class="btn primary">保存密码</button>
-			</div>
-		</form>
-
-		<div class="divider"></div>
-
-		<h3>网易云账号</h3>
-		<p class="sub" id="neteaseState">未绑定 · 绑定后可以播放 VIP 歌曲</p>
-
-		<div class="qr" id="qrBox">
-			<img id="qrImage" class="qr-img" alt="网易云扫码登录">
-			<p class="qr-hint" id="qrHint">打开网易云 App → 扫一扫</p>
-			<button type="button" id="qrRefresh" class="btn ghost small" hidden>刷新二维码</button>
-		</div>
-
-		<form id="neteaseForm" class="form" hidden>
-			<label class="field">
-				<span>手机号</span>
-				<input id="nmPhone" type="tel" inputmode="numeric" placeholder="网易云手机号" autocomplete="off">
-			</label>
-			<label class="field">
-				<span>密码</span>
-				<input id="nmPass" type="password" placeholder="网易云密码" autocomplete="off">
-			</label>
-			<div class="modal-actions">
-				<button type="submit" class="btn primary">登录网易云</button>
-			</div>
-		</form>
-
-		<div class="form" id="cookieBox" hidden>
-			<label class="field">
-				<span>MUSIC_U（F12 → Network → 任意请求的 Cookie 请求头里复制）</span>
-				<input id="nmCookie" type="text" placeholder="MUSIC_U=...">
-			</label>
-			<div class="modal-actions">
-				<button type="button" id="cookieSave" class="btn primary">保存 Cookie</button>
-			</div>
-		</div>
-
-		<div class="modal-actions mode-row">
-			<button type="button" id="modeQr" class="btn link small" hidden>用扫码</button>
-			<button type="button" id="modePhone" class="btn link small">用手机号</button>
-			<button type="button" id="modeCookie" class="btn link small">用 Cookie</button>
-		</div>
-
-		<div class="modal-actions">
-			<button type="button" id="neteaseUnbind" class="btn ghost" hidden>解除绑定</button>
-		</div>
-	</div>
-</div>
-
-<div class="toast" id="toast"></div>
-<script src="/app.js?v=20261102c"></script>
+<script src="assets/js/core.js?v=39"></script>
+<script src="assets/js/player.js?v=39"></script>
+<script src="assets/js/shell.js?v=39"></script>
+<script src="assets/js/app.js?v=39"></script>
 </body>
 </html>

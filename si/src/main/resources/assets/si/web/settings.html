@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FBEFF5">
+<script>
+/* 在样式表之前把主题落到 <html> 上，深色用户刷新时不会先闪一帧浅色 */
+(function () {
+  try {
+    var s = JSON.parse(localStorage.getItem('si_console_state_v2') || '{}');
+    var t = s.theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+    document.documentElement.style.colorScheme = t;
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute('content', t === 'dark' ? '#1E1321' : '#FBEFF5');
+  } catch (e) {}
+})();
+</script>
+<title>设置 · 点歌台</title>
+<link rel="stylesheet" href="assets/css/app.css?v=39">
+</head>
+<body data-page="settings">
+<header class="app-header" id="appHeader"></header>
+
+<main class="wrap">
+  <div class="page-head">
+    <h1>设置</h1>
+  </div>
+
+  <div class="settings-layout">
+    <div class="stack">
+      <section class="card solid">
+        <div class="section-head" style="margin-bottom:12px">
+          <h2>当前连接</h2>
+          <span class="spacer"></span>
+          <span id="connState" class="badge">检查中</span>
+        </div>
+        <div class="row" style="gap:14px">
+          <span class="avatar lg" id="myAvatar"></span>
+          <div class="grow"><div style="font-weight:700" id="myName">玩家</div><div class="small dim" id="myServer">—</div></div>
+          <div style="text-align:right"><div style="font-weight:800;font-size:22px" id="onlineCount">—</div><div class="small dim">人在服务器</div></div>
+        </div>
+        <div class="presence-line" id="myPresence">—</div>
+        <div class="divider"></div>
+        <div class="row wrap" style="gap:8px">
+          <button class="btn btn-sm btn-ghost" id="btnRefreshAvatars">刷新头像缓存</button>
+          <button class="btn btn-sm btn-ghost" id="btnClearCache">清除网页缓存</button>
+          <button class="btn btn-sm btn-ghost" id="btnLogout">退出登录</button>
+        </div>
+      </section>
+
+      <details class="accordion" id="connectAccordion">
+        <summary>切换服务器 / 账号</summary>
+        <div class="accordion-body">
+          <div class="field" style="margin-top:16px">
+            <label for="apiUrl">服务器地址</label>
+            <input class="input" id="apiUrl" placeholder="http://127.0.0.1:8765">
+          </div>
+          <div class="field">
+            <label for="loginName">游戏里的名字</label>
+            <input class="input" id="loginName" placeholder="你的 Minecraft 名字" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="loginPwd">网页密码</label>
+            <input class="input" id="loginPwd" type="password">
+          </div>
+          <div class="row" style="margin-top:18px;gap:10px;flex-wrap:wrap">
+            <button class="btn btn-primary" id="btnConnect">连接并登录</button>
+          </div>
+          <div id="connectResult"></div>
+        </div>
+      </details>
+
+      <details class="accordion">
+        <summary>网易云账号</summary>
+        <div class="accordion-body">
+          <p class="card-sub" style="margin:16px 0 12px;line-height:1.7">
+            用途：让搜索结果更贴合你的网易云偏好，并可点播账号有权限的歌曲。Cookie 只保存在服务器上，
+            用于服务端本地代你请求网易云；网页不会读取或分发它，分享给别人的链接也不包含 Cookie。
+            解除绑定后即停止使用。
+          </p>
+          <p class="card-sub" style="margin:0 0 12px">当前：<b id="neteaseState">检查中…</b></p>
+          <p class="small dim" style="margin:0 0 12px">使用即同意<a href="#" id="btnDisclaimer" class="link-like">《免责声明》</a></p>
+          <div class="chips" style="margin-bottom:14px">
+            <button class="chip active" data-netease="qr">扫码登录</button>
+            <button class="chip" data-netease="phone">手机号</button>
+            <button class="chip" data-netease="cookie">Cookie</button>
+          </div>
+
+          <div id="pane-qr">
+            <button class="btn" id="btnQr">生成二维码</button>
+            <div id="qrBox" class="hidden" style="margin-top:14px;text-align:center">
+              <img id="qrImg" alt="登录二维码" style="width:200px;height:200px;margin:0 auto;border-radius:14px;background:#fff;padding:8px">
+              <div class="small muted" id="qrStatus" style="margin-top:10px"></div>
+            </div>
+          </div>
+
+          <div id="pane-phone" class="hidden">
+            <div class="field"><label for="phoneNum">手机号</label><input class="input" id="phoneNum" placeholder="13800000000"></div>
+            <div class="field"><label for="phonePwd">密码</label><input class="input" id="phonePwd" type="password"></div>
+            <button class="btn btn-primary" id="btnPhone" style="margin-top:16px">绑定</button>
+          </div>
+
+          <div id="pane-cookie" class="hidden">
+            <div class="field"><label for="musicU">MUSIC_U</label><input class="input" id="musicU" placeholder="从浏览器 Cookie 里复制"></div>
+            <button class="btn btn-primary" id="btnCookie" style="margin-top:16px">绑定</button>
+          </div>
+
+          <div id="neteaseResult"></div>
+          <button class="btn btn-ghost btn-sm" id="btnUnbind" style="margin-top:16px">解除绑定</button>
+        </div>
+      </details>
+
+      <details class="accordion">
+        <summary>修改网页密码</summary>
+        <div class="accordion-body">
+          <div class="field" style="margin-top:16px"><label for="oldPwd">现在的密码</label><input class="input" id="oldPwd" type="password"></div>
+          <div class="field"><label for="newPwd">新密码</label><input class="input" id="newPwd" type="password"></div>
+          <button class="btn btn-primary" id="btnPassword" style="margin-top:16px">保存</button>
+          <div id="passwordResult"></div>
+        </div>
+      </details>
+
+      <details class="accordion" id="advancedAccordion">
+        <summary>高级 · 解析策略</summary>
+        <div class="accordion-body">
+          <p class="card-sub" style="margin:16px 0 12px">解析默认关闭。开启后只有点歌会走适配服务，搜索始终直接用网易云。</p>
+          <label class="toggle block"><input type="checkbox" id="parseEnabledToggle"><span class="track"></span><span>开启歌曲解析</span></label>
+          <div class="field" style="margin-top:16px">
+            <label for="parseBase">解析服务地址</label>
+            <div class="row" style="gap:8px">
+              <input class="input mono" id="parseBase" placeholder="留空则使用自动模式" autocomplete="off">
+              <button class="btn btn-sm btn-ghost" id="btnResetParseBase">恢复默认</button>
+            </div>
+            <p class="card-sub" style="margin-top:6px" id="parseDefaultHint">服务器默认：读取中…</p>
+          </div>
+          <div class="field" style="margin-top:16px">
+            <label for="parseMode">解析模式</label>
+            <select class="select" id="parseMode">
+              <option value="auto">自动</option>
+              <option value="external">适配服务优先</option>
+              <option value="server">服务器默认</option>
+            </select>
+          </div>
+        </div>
+      </details>
+    </div>
+
+    <div class="stack">
+      <section class="card solid">
+        <h3 class="card-title">外观与偏好</h3>
+        <label class="toggle block" style="margin-top:14px"><input type="checkbox" id="themeToggle"><span class="track"></span><span>樱花日（浅色）</span></label>
+        <label class="toggle block"><input type="checkbox" id="autoRefreshToggle"><span class="track"></span><span>自动刷新（聊天、播放状态）</span></label>
+        <label class="toggle block"><input type="checkbox" id="localCacheToggle"><span class="track"></span><span>本地缓存（聊天 / 页面 / 封面，默认开启）</span></label>
+        <label for="fontScale" class="field-label" style="margin-top:16px">界面字号</label>
+        <select class="select" id="fontScale">
+          <option value="1">标准</option>
+          <option value="1.1">大一点</option>
+          <option value="1.2">更大</option>
+        </select>
+        <label for="chatPageSize" class="field-label" style="margin-top:16px">每次加载历史聊天</label>
+        <select class="select" id="chatPageSize">
+          <option value="10">10 条</option>
+          <option value="20">20 条</option>
+          <option value="50">50 条</option>
+          <option value="100">100 条</option>
+        </select>
+        <p class="card-sub" style="margin-top:10px">这里的开关会记住，换页面、重开浏览器都还在。</p>
+        <div class="divider"></div>
+        <label for="defaultTarget" class="field-label">默认放给谁听</label>
+        <select class="select" id="defaultTarget"><option value="self">只放给我自己听</option></select>
+      </section>
+
+      <section class="card tight">
+        <div class="row"><span class="grow small muted">点歌台版本</span><span class="small mono dim" id="versionText">—</span></div>
+        <div class="row" style="margin-top:10px">
+          <span class="grow small muted">开源仓库</span>
+          <a class="small link-like" href="https://github.com/DRa6a/CS" target="_blank" rel="noopener noreferrer">github.com/DRa6a/CS</a>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<nav class="bottom-nav" id="bottomNav"></nav>
+<div id="sideRoot"></div>
+<div id="toast-host"></div>
+<div id="modalHost"></div>
+
+<script src="assets/js/core.js?v=39"></script>
+<script src="assets/js/player.js?v=39"></script>
+<script src="assets/js/shell.js?v=39"></script>
+<script src="assets/js/app.js?v=39"></script>
+</body>
+</html>
