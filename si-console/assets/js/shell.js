@@ -326,6 +326,7 @@
     }
   }
   SI.refreshHeader = refreshHeader;
+  SI.on('avatars-refreshed', function () { refreshHeader(); });
 
   /* 播放给谁：玩家语言，不出现 target / broadcast 这类词。
      mode: 'request'（默认，点歌）/ 'chat'（发消息）/ 'default'（设置页默认值）。

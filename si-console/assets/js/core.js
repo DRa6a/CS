@@ -512,13 +512,29 @@
     for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
     return h;
   };
+  /* 头像缓存版本：点「刷新头像缓存」后换版本号，给 URL 加参数强制重新加载 */
+  SI.AVATAR_VERSION_KEY = 'si_avatar_version_v1';
+  function avatarUrl(url) {
+    if (!url) return '';
+    var v = '';
+    try { v = localStorage.getItem(SI.AVATAR_VERSION_KEY) || ''; } catch (e) {}
+    if (!v) return url;
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + '_av=' + encodeURIComponent(v);
+  }
+  SI.refreshAvatars = function () {
+    try { localStorage.removeItem('si_cover_cache_v1'); } catch (e) {}
+    coverCache = {};
+    try { localStorage.setItem(SI.AVATAR_VERSION_KEY, String(Date.now())); } catch (e) {}
+    SI.emit('avatars-refreshed');
+  };
+
   SI.avatar = function (name, url, cls) {
     var h = SI.hue(name);
     var h1 = 300 + (h % 56), h2 = (h1 + 42) % 360;
     var bg = 'linear-gradient(140deg, hsl(' + h1 + ',54%,56%), hsl(' + h2 + ',52%,46%))';
     var letter = '<span style="position:absolute;inset:0;display:grid;place-items:center">' + SI.esc(SI.initial(name)) + '</span>';
     var img = (!url) ? '' :
-      '<img src="' + SI.esc(url) + '" alt="' + SI.esc(name) + '" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.remove()">';
+      '<img src="' + SI.esc(avatarUrl(url)) + '" alt="' + SI.esc(name) + '" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.remove()">';
     return '<span class="avatar ' + (cls || '') + '" style="background:' + bg + ';position:relative;overflow:hidden">' + letter + img + '</span>';
   };
   /* ------------------------------------------------------ 专辑封面

@@ -1016,6 +1016,13 @@
     }
     SI.fillTargets($('#defaultTarget'));
 
+    var btnAvatars = $('#btnRefreshAvatars');
+    if (btnAvatars) btnAvatars.addEventListener('click', function () {
+      SI.refreshAvatars();
+      refreshConn();
+      SI.toast('头像与封面缓存已刷新', 'ok');
+    });
+
     var btnLogout = $('#btnLogout');
     if (btnLogout) btnLogout.addEventListener('click', async function () {
       await SI.logout();
