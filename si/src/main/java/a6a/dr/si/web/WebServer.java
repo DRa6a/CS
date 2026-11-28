@@ -169,10 +169,10 @@ public final class WebServer {
 
 			@Override
 			public SessionStore.Session authenticate(String token, String cookie) {
-				SessionStore.Session session = SiCore.sessions().get(cookie);
+				SessionStore.Session session = validSession(SiCore.sessions().get(cookie));
 				if (session != null) return session;
 				if (!config.tokenAuth) return null;
-				return SiCore.sessions().get(token);
+				return validSession(SiCore.sessions().get(token));
 			}
 
 			@Override
@@ -1720,10 +1720,20 @@ public final class WebServer {
 	 * 最后 {@code ?token=}（给没法加请求头的场景兜底，比如简单 <img>/<a> 调试）。
 	 */
 	private SessionStore.Session session(HttpExchange exchange) {
-		SessionStore.Session session = SiCore.sessions().get(cookie(exchange, COOKIE));
+		SessionStore.Session session = validSession(SiCore.sessions().get(cookie(exchange, COOKIE)));
 		if (session != null) return session;
 		if (!config.tokenAuth) return null;
-		return SiCore.sessions().get(bearerToken(exchange));
+		return validSession(SiCore.sessions().get(bearerToken(exchange)));
+	}
+
+	/** 已登录也要每次校验封禁：封禁后不等会话过期，下一次请求就失效 */
+	private SessionStore.Session validSession(SessionStore.Session session) {
+		if (session == null) return null;
+		if (config.blockBannedFromConsole && SiCore.accounts().isBanned(session.name())) {
+			SiCore.sessions().removeByName(session.name());
+			return null;
+		}
+		return session;
 	}
 
 	/** 从 Authorization 头或 ?token= 里取 token，没有就返回 null */
