@@ -99,11 +99,7 @@ public final class SiCommand {
 				.then(Commands.literal("reset")
 						.then(Commands.argument("player", StringArgumentType.word()).executes(context -> {
 							CommandSourceStack source = context.getSource();
-							ServerPlayer self = source.getPlayer();
-							if (self != null && !isAdmin(self.getName().getString())) {
-								source.sendFailure(Component.literal("你没有权限重置密码（请在 si.json 的 admins 中添加自己）"));
-								return 0;
-							}
+							if (!requireAdmin(source, "重置密码")) return 0;
 							String target = StringArgumentType.getString(context, "player");
 							if (!SiCore.accounts().exists(target)) {
 								source.sendFailure(Component.literal("玩家 " + target + " 还没有设置密码"));
@@ -115,7 +111,37 @@ public final class SiCommand {
 									.withStyle(ChatFormatting.GREEN), false);
 							return 1;
 						})))
+				.then(Commands.literal("ban")
+						.then(Commands.argument("player", StringArgumentType.word()).executes(context -> {
+							CommandSourceStack source = context.getSource();
+							if (!requireAdmin(source, "封禁玩家")) return 0;
+							String target = StringArgumentType.getString(context, "player");
+							SiCore.accounts().setBanned(target, true);
+							SiCore.sessions().removeByName(target);
+							source.sendSuccess(() -> Component.literal("已封禁 " + target + "，他将无法登录点歌台")
+									.withStyle(ChatFormatting.GREEN), false);
+							return 1;
+						})))
+				.then(Commands.literal("unban")
+						.then(Commands.argument("player", StringArgumentType.word()).executes(context -> {
+							CommandSourceStack source = context.getSource();
+							if (!requireAdmin(source, "解封玩家")) return 0;
+							String target = StringArgumentType.getString(context, "player");
+							SiCore.accounts().setBanned(target, false);
+							source.sendSuccess(() -> Component.literal("已解封 " + target)
+									.withStyle(ChatFormatting.GREEN), false);
+							return 1;
+						})))
 		);
+	}
+
+	private static boolean requireAdmin(CommandSourceStack source, String action) {
+		ServerPlayer self = source.getPlayer();
+		if (self != null && !isAdmin(self.getName().getString())) {
+			source.sendFailure(Component.literal("你没有权限" + action + "（请在 si.json 的 admins 中添加自己）"));
+			return false;
+		}
+		return true;
 	}
 
 	private static boolean isAdmin(String name) {
@@ -143,5 +169,9 @@ public final class SiCommand {
 				.append(Component.literal(" — 查看运行状态").withStyle(ChatFormatting.GRAY)), false);
 		source.sendSuccess(() -> Component.literal("/si reset <玩家>").withStyle(ChatFormatting.YELLOW)
 				.append(Component.literal(" — 重置某玩家密码（管理员）").withStyle(ChatFormatting.GRAY)), false);
+		source.sendSuccess(() -> Component.literal("/si ban <玩家>").withStyle(ChatFormatting.YELLOW)
+				.append(Component.literal(" — 封禁玩家，禁止登录点歌台（管理员）").withStyle(ChatFormatting.GRAY)), false);
+		source.sendSuccess(() -> Component.literal("/si unban <玩家>").withStyle(ChatFormatting.YELLOW)
+				.append(Component.literal(" — 解除封禁（管理员）").withStyle(ChatFormatting.GRAY)), false);
 	}
 }

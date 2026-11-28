@@ -440,6 +440,12 @@ public final class WebServer {
 			sendError(exchange, 401, "玩家名或密码错误");
 			return;
 		}
+		if (config.blockBannedFromConsole && SiCore.accounts().isBanned(username)) {
+			// 之前可能已经登录过：封禁后立刻踢掉他的会话
+			SiCore.sessions().removeByName(username);
+			sendError(exchange, 403, "该玩家已被禁止使用点歌台", "banned");
+			return;
+		}
 		String token = SiCore.sessions().create(username, SiCore.uuidByName(username), ip);
 		setCookie(exchange, token);
 		JsonObject payload = userPayload(username);

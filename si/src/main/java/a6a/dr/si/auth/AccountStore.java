@@ -38,6 +38,8 @@ public final class AccountStore {
 		public String hash;
 		public long createdAt;
 		public long lastLogin;
+		/** 被封禁后禁止登录网页/控制台（是否生效由 si.json 的 blockBannedFromConsole 决定） */
+		public boolean banned;
 
 		public Account() {
 		}
@@ -82,6 +84,26 @@ public final class AccountStore {
 
 	public Account get(String name) {
 		return accounts.get(key(name));
+	}
+
+	public boolean isBanned(String name) {
+		Account account = get(name);
+		return account != null && account.banned;
+	}
+
+	/** 设置封禁状态并立刻写盘；没设置过密码的玩家也会建一条只带封禁标记的记录 */
+	public synchronized void setBanned(String name, boolean banned) {
+		String cleanName = name == null ? "" : name.trim();
+		if (cleanName.isEmpty()) return;
+		Account account = get(cleanName);
+		if (account == null) {
+			account = new Account();
+			account.name = cleanName;
+			account.createdAt = System.currentTimeMillis();
+			accounts.put(key(cleanName), account);
+		}
+		account.banned = banned;
+		save();
 	}
 
 	public Account getByUuid(UUID uuid) {
