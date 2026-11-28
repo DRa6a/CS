@@ -114,9 +114,8 @@ public final class WsHub {
 			try {
 				Socket socket = server.accept();
 				socket.setTcpNoDelay(true);
-				Thread worker = new Thread(() -> route(socket), "Si-WS-Conn");
-				worker.setDaemon(true);
-				worker.start();
+				// 每个连接一个虚拟线程：HTTP 转发和 WS 帧循环都是阻塞 IO，虚拟线程不占平台线程
+				Thread.ofVirtual().name("Si-WS-Conn").start(() -> route(socket));
 			} catch (SocketException e) {
 				if (running) LOG.warning("WebSocket 监听出错: " + e.getMessage());
 				return;
@@ -165,7 +164,7 @@ public final class WsHub {
 	}
 
 	private void pump(InputStream in, OutputStream out, Socket a, Socket b) {
-		Thread thread = new Thread(() -> {
+		Thread.ofVirtual().name("Si-WS-Relay").start(() -> {
 			try {
 				byte[] buffer = new byte[8192];
 				int n;
@@ -178,9 +177,7 @@ public final class WsHub {
 				closeQuietly(a);
 				closeQuietly(b);
 			}
-		}, "Si-WS-Relay");
-		thread.setDaemon(true);
-		thread.start();
+		});
 	}
 
 	private static byte[] withRealIp(byte[] head, String ip) {
