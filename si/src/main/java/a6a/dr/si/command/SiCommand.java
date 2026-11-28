@@ -26,12 +26,8 @@ public final class SiCommand {
 					help(context.getSource());
 					return 1;
 				})
-				.then(Commands.literal("url").executes(context -> {
-					CommandSourceStack source = context.getSource();
-					source.sendSuccess(() -> SiNetworking.prefix().append(
-							Component.literal(SiCore.baseUrl()).withStyle(ChatFormatting.AQUA)), false);
-					return 1;
-				}))
+				.then(Commands.literal("url").executes(context -> openUrl(context.getSource())))
+				.then(Commands.literal("open").executes(context -> openUrl(context.getSource())))
 				.then(Commands.literal("setup").executes(context -> {
 					CommandSourceStack source = context.getSource();
 					ServerPlayer player = source.getPlayer();
@@ -133,6 +129,23 @@ public final class SiCommand {
 							return 1;
 						})))
 		);
+	}
+
+	/**
+	 * 打开点歌台：装了 Cu 的玩家直接让客户端拉浏览器；否则退回聊天栏可点击链接。
+	 */
+	private static int openUrl(CommandSourceStack source) {
+		ServerPlayer player = source.getPlayer();
+		String url = SiCore.baseUrl();
+		if (player != null && SiNetworking.canOpenUrl(player)) {
+			SiNetworking.sendOpenUrl(player, url);
+			player.sendSystemMessage(SiNetworking.prefix().append(
+					Component.literal("正在用浏览器打开点歌台…").withStyle(ChatFormatting.GRAY)));
+			return 1;
+		}
+		source.sendSuccess(() -> SiNetworking.prefix().append(
+				Component.literal("点歌台：").withStyle(ChatFormatting.GRAY)).append(SiNetworking.link(url)), false);
+		return 1;
 	}
 
 	private static boolean requireAdmin(CommandSourceStack source, String action) {
