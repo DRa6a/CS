@@ -3,9 +3,9 @@
     "subtitle": "cu.subtitle.mention",
     "sounds": [
       {
-        "name": "minecraft:block.note_block.pling",
+        "name": "cu:mention",
         "volume": 1.0,
-        "pitch": 1.35
+        "pitch": 1.0
       }
     ]
   }

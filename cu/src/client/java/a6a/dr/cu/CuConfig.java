@@ -99,7 +99,7 @@ public final class CuConfig {
 	/** 高亮颜色取值 */
 	public static final List<String> MENTION_COLORS = List.of("gold", "yellow", "aqua", "green", "red", "pink");
 	/** 高亮颜色 */
-	public String mentionHighlightColor = "gold";
+	public String mentionHighlightColor = "aqua";
 	/** 被 @ 时是否播放提示音 */
 	public boolean mentionSound = true;
 	/** 提示音音量 0 ~ 1 */
@@ -174,7 +174,7 @@ public final class CuConfig {
 		mentionSoundVolume = Math.max(0f, Math.min(1f, mentionSoundVolume));
 		if (mentionSoundId == null || mentionSoundId.isBlank()) mentionSoundId = "cu:mention";
 		if (mentionHighlightColor == null || !MENTION_COLORS.contains(mentionHighlightColor)) {
-			mentionHighlightColor = "gold";
+			mentionHighlightColor = "aqua";
 		}
 		if (mentionAvatar == null || !AVATAR_MODES.contains(mentionAvatar)) mentionAvatar = AVATAR_AUTO;
 	}

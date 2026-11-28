@@ -29,8 +29,8 @@ public final class MentionHighlight {
 	private MentionHighlight() {
 	}
 
-	/** 闪烁半周期（毫秒） */
-	private static final long BLINK_PERIOD_MS = 400L;
+	/** 闪烁周期（毫秒）：一个完整的亮→暗→亮循环 */
+	private static final long BLINK_PERIOD_MS = 1100L;
 
 	/** 复用的扫描器：聊天栏每帧每行都要扫一遍，别每次都 new 一个 lambda */
 	private static final ThreadLocal<PlainSink> SINK = ThreadLocal.withInitial(PlainSink::new);
@@ -130,8 +130,7 @@ public final class MentionHighlight {
 		if (!any) return seq;
 
 		int base = colorOf(cfg.mentionHighlightColor);
-		boolean lit = !cfg.mentionBlink || blinkOn();
-		int color = lit ? base : dim(base);
+		int color = cfg.mentionBlink ? pulse(base) : base;
 
 		List<FormattedCharSequence> parts = new ArrayList<>();
 		int start = 0;
@@ -160,8 +159,17 @@ public final class MentionHighlight {
 
 	// ---------------------------------------------------------------- 内部实现
 
-	private static boolean blinkOn() {
-		return (System.currentTimeMillis() / BLINK_PERIOD_MS) % 2L == 0L;
+	/** 柔和脉动：在原色与「偏亮一档」之间平滑过渡，不再压暗成难看的暗色 */
+	private static int pulse(int rgb) {
+		double phase = (System.currentTimeMillis() % BLINK_PERIOD_MS) / (double) BLINK_PERIOD_MS;
+		double t = (1.0 + Math.cos(2.0 * Math.PI * phase)) / 2.0;
+		int r = (rgb >> 16) & 0xFF;
+		int g = (rgb >> 8) & 0xFF;
+		int b = rgb & 0xFF;
+		int brightR = (int) (r + (255 - r) * 0.5 * t);
+		int brightG = (int) (g + (255 - g) * 0.5 * t);
+		int brightB = (int) (b + (255 - b) * 0.5 * t);
+		return (brightR << 16) | (brightG << 8) | brightB;
 	}
 
 	private static int colorOf(String key) {
@@ -173,14 +181,6 @@ public final class MentionHighlight {
 			case "pink" -> 0xFF77FF;
 			default -> 0xFFAA00; // gold
 		};
-	}
-
-	/** 闪烁的暗态：同一个色相压暗，宽度不变，看起来是「脉动」而不是忽隐忽现 */
-	private static int dim(int rgb) {
-		int r = (int) (((rgb >> 16) & 0xFF) * 0.35f);
-		int g = (int) (((rgb >> 8) & 0xFF) * 0.35f);
-		int b = (int) ((rgb & 0xFF) * 0.35f);
-		return (r << 16) | (g << 8) | b;
 	}
 
 	/** 把格式化文本摊平成纯字符序列（复用缓冲区，别跨调用持有返回值） */

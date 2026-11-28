@@ -1,0 +1,12 @@
+{
+  "mention": {
+    "subtitle": "cu.subtitle.mention",
+    "sounds": [
+      {
+        "name": "cu:mention",
+        "volume": 1.0,
+        "pitch": 1.0
+      }
+    ]
+  }
+}
