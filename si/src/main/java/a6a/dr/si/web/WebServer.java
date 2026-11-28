@@ -438,6 +438,7 @@ public final class WebServer {
 			case "/api/chat" -> apiChat(exchange);
 			case "/api/events" -> apiEvents(exchange);
 			case "/api/health" -> apiHealth(exchange);
+			case "/api/server" -> apiServer(exchange);
 			case "/api/settings" -> apiSettings(exchange);
 			default -> sendError(exchange, 404, "接口不存在");
 		}
@@ -460,6 +461,17 @@ public final class WebServer {
 		auth.add("cookie");
 		if (config.tokenAuth) auth.add("bearer");
 		body.add("auth", auth);
+		sendJson(exchange, 200, body);
+	}
+
+	/** 服务器运行信息：启动时间戳、当前时间、运行时长（引 [1] 的续存判断依据） */
+	private void apiServer(HttpExchange exchange) throws IOException {
+		JsonObject body = ok();
+		long now = System.currentTimeMillis();
+		body.addProperty("startedAt", SiCore.startedAt);
+		body.addProperty("serverTime", now);
+		body.addProperty("uptimeMs", Math.max(0L, now - SiCore.startedAt));
+		body.add("server", serverPayload());
 		sendJson(exchange, 200, body);
 	}
 
