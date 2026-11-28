@@ -449,7 +449,7 @@
           '<span class="spacer"></span><button class="icon-btn" id="sideClose" title="收起">✕</button></div>' +
         '<div class="side-scroll">' +
           '<div id="sideNow"></div>' +
-          '<div class="side-section"><div class="side-label">播放列表 ' +
+          '<div class="side-section"><div class="side-label">播放历史 ' +
             '<span id="sideQueueCount" class="dim"></span></div>' +
             '<div class="side-queue" id="sideQueue"></div></div>' +
         '</div>' +
@@ -569,32 +569,82 @@
     }
   }
 
-  function applySideData(d) {
-    {
-      var entries = (d && d.entries) || [];
-      if (entries.length) saveHistoryCache(entries);
-      serverCur = entries.filter(function (e) {
-        return SI.entryState(e) === 'PLAYING' || Number(e.playing) > 0;
-      }).sort(function (a, b) { return (b.requestedAt || 0) - (a.requestedAt || 0); })[0] || null;
-      var queue = entries.filter(function (e) { return SI.entryState(e) === 'QUEUED'; })
-        .sort(function (a, b) { return (a.requestedAt || 0) - (b.requestedAt || 0); });
-
-      var sig = queue.map(function (e) { return e.id + '|' + e.title + '|' + (e.player || ''); }).join(',');
-      if (sig !== sideQueueSig) {
-        sideQueueSig = sig;
-        var qh = SI.qs('#sideQueue');
-        if (qh) qh.innerHTML = queue.length ? queue.map(function (e, i) {
-          return '<div class="sq-item"><span class="sq-num">' + (i + 1) + '</span>' +
-            SI.cover({ name: e.title, artist: e.artist }, '') +
-            '<div class="grow"><div class="n">' + SI.esc(e.title) + '</div>' +
-            '<div class="m">' + SI.esc(e.artist || '') + ' · ' +
-            SI.esc(e.mine ? '你点的' : ((e.player || '有人') + ' 点的')) + '</div></div></div>';
-        }).join('') : '<div class="side-empty">队列是空的</div>';
-        var qc = SI.qs('#sideQueueCount');
-        if (qc) qc.textContent = queue.length ? '· ' + queue.length + ' 首' : '';
+  /* 播放历史：已播完 / 正在播放（N 人 + 悬停头像）/ 排队中 */
+  var currentEntries = [], playingClients = [], sidePlayingSig = '';
+  function historyState(e) {
+    var s = SI.entryState(e);
+    if (s === 'QUEUED') return 'queued';
+    if (s === 'PLAYING' || Number(e.playing) > 0) return 'playing';
+    return 'done';
+  }
+  function fromTo(e) {
+    var from = e.from || e.requester || e.player || '有人';
+    var to = e.to || e.targetName || '全服';
+    return SI.esc(from) + ' <span class="hist-arrow">→</span> ' + SI.esc(to);
+  }
+  function renderHistory(entries) {
+    var host = SI.qs('#sideQueue');
+    if (!host) return;
+    var rows = entries.slice().sort(function (a, b) {
+      return (b.requestedAt || b.at || 0) - (a.requestedAt || a.at || 0);
+    }).slice(0, 40);
+    var sig = rows.map(function (e) {
+      return e.id + '|' + SI.entryState(e) + '|' + (e.playing || 0) +
+        '|' + (e.from || '') + '|' + (e.to || '') + '|' + (e.targetName || '');
+    }).join(',') + '|' + sidePlayingSig;
+    if (sig === sideQueueSig) return;
+    sideQueueSig = sig;
+    host.innerHTML = rows.length ? rows.map(function (e) {
+      var st = historyState(e);
+      var clients = st === 'playing' ? playingClients.filter(function (c) {
+        return (c.requestId && c.requestId === e.id) || (c.title && c.title === e.title);
+      }) : [];
+      var n = clients.length || Number(e.playing) || 1;
+      var stateHtml;
+      if (st === 'queued') {
+        stateHtml = '<span class="badge info">排队中</span>';
+      } else if (st === 'playing') {
+        var avatars = clients.slice(0, 5).map(function (c) {
+          return SI.avatar(c.name || c.requester || c.uuid || '?', c.avatar, 'hist-av');
+        }).join('');
+        stateHtml = '<span class="hist-playing" tabindex="0">' +
+          '<span class="badge ok">' + n + ' 人正在播放</span>' +
+          (avatars ? '<span class="hist-avatars">' + avatars + '</span>' : '') + '</span>';
+      } else {
+        stateHtml = '<span class="badge">已播完</span>';
       }
-      renderSideNow();
-    }
+      return '<div class="hist-item">' +
+        SI.cover({ name: e.title, artist: e.artist }, 'sm') +
+        '<div class="grow"><div class="n">' + SI.esc(e.title) + '</div>' +
+        '<div class="m">' + SI.esc(e.artist || '') + '</div>' +
+        '<div class="m dim">' + fromTo(e) + '</div></div>' +
+        '<div class="hist-state">' + stateHtml + '</div></div>';
+    }).join('') : '<div class="side-empty">还没有播放记录</div>';
+    var qc = SI.qs('#sideQueueCount');
+    if (qc) qc.textContent = rows.length ? '· ' + rows.length + ' 条' : '';
+  }
+  function applyPlayingData(d) {
+    var list = (d && d.clients) || [];
+    var sig = list.map(function (c) {
+      return (c.uuid || c.requestId || '') + '|' + (c.title || '') + '|' + (c.requester || '');
+    }).join(',');
+    playingClients = list;
+    if (sig === sidePlayingSig) return;
+    sidePlayingSig = sig;
+    sideQueueSig = '';
+    renderHistory(currentEntries);
+  }
+  SI.applyPlayingData = applyPlayingData;
+
+  function applySideData(d) {
+    var entries = (d && d.entries) || [];
+    currentEntries = entries;
+    if (entries.length) saveHistoryCache(entries);
+    serverCur = entries.filter(function (e) {
+      return SI.entryState(e) === 'PLAYING' || Number(e.playing) > 0;
+    }).sort(function (a, b) { return (b.requestedAt || 0) - (a.requestedAt || 0); })[0] || null;
+    renderHistory(entries);
+    renderSideNow();
   }
 
   async function loadSide() {
@@ -608,11 +658,17 @@
         sideKey = '';
       }
     }
+    /* WS 不可用时降级到 /api/playing 拉正在播放的客户端 */
+    if (!SI.wsActive()) {
+      SI.api('/api/playing').then(function (r) {
+        applyPlayingData(r.data || {});
+      }).catch(function () {});
+    }
   }
   SI.loadSide = loadSide;
-  /* WS 推送直接喂给同一套渲染逻辑；playing 单独发事件给侧栏「正在播放人数」 */
+  /* WS 推送直接喂给同一套渲染逻辑 */
   SI.on('ws:entries', function (d) { applySideData(d); });
-  SI.on('ws:playing', function (d) { SI.emit('playing-update', d); });
+  SI.on('ws:playing', function (d) { applyPlayingData(d); SI.emit('playing-update', d); });
   SI.on('ws:players', function (d) {
     var pill = SI.qs('#statusPill'), text = SI.qs('#statusText');
     if (!pill || !text || !pill.classList.contains('good')) return;
