@@ -9,6 +9,7 @@ import a6a.dr.cu.mention.MentionState;
 import a6a.dr.cu.mention.WebOnlineRegistry;
 import a6a.dr.cu.net.Packets;
 import a6a.dr.cu.play.PlayApproval;
+import a6a.dr.cu.timeline.PlayHistory;
 import a6a.dr.cu.timeline.TimelineScreen;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -18,6 +19,9 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.Util;
+
+import java.net.URI;
 
 public class CuClient implements ClientModInitializer {
 	public static CuConfig config;
@@ -25,6 +29,7 @@ public class CuClient implements ClientModInitializer {
 	@Override
 	public void onInitializeClient() {
 		config = CuConfig.load();
+		PlayHistory.load();
 		AudioEngine.get().init(config);
 
 		// 歌曲时间轴快捷键（默认 =，可在「选项 → 控制」里改）
@@ -74,6 +79,10 @@ public class CuClient implements ClientModInitializer {
 							.withStyle(ChatFormatting.GRAY)), true));
 		});
 
+		// /si url：服务端让客户端直接用浏览器打开点歌台
+		ClientPlayNetworking.registerGlobalReceiver(Packets.OpenUrl.TYPE, (payload, context) ->
+				context.client().execute(() -> openUrl(payload.url())));
+
 		// 网页在线玩家名单：进服拉一次，之后每 30 秒刷新一次（只给 @ 补全 / TAB 列表用）
 		ClientPlayNetworking.registerGlobalReceiver(Packets.WebPlayers.TYPE, (payload, context) ->
 				WebOnlineRegistry.update(payload.names()));
@@ -109,6 +118,17 @@ public class CuClient implements ClientModInitializer {
 			WebOnlineRegistry.clear();
 			LyricService.get().reset();
 		});
+	}
+
+	private static void openUrl(String url) {
+		if (url == null || url.isBlank()) return;
+		try {
+			Util.getPlatform().openUri(URI.create(url));
+		} catch (Exception e) {
+			chat(Component.literal("[点歌台] 无法自动打开浏览器，请手动复制：")
+					.withStyle(ChatFormatting.DARK_AQUA)
+					.append(Component.literal(url).withStyle(ChatFormatting.GRAY)), false);
+		}
 	}
 
 	private static void requestWebPlayers() {
