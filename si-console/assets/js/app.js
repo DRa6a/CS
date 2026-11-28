@@ -1014,6 +1014,14 @@
         SI.toast(this.checked ? '本地缓存已开启' : '本地缓存已关闭', this.checked ? 'ok' : 'warn');
       });
     }
+    var fontScale = $('#fontScale');
+    if (fontScale) {
+      fontScale.value = String(SI.state.fontScale || 1);
+      fontScale.addEventListener('change', function () {
+        SI.set({ fontScale: Number(this.value) || 1 });
+        SI.applyFontScale();
+      });
+    }
     var pageSize = $('#chatPageSize');
     if (pageSize) {
       pageSize.value = String(SI.state.chatPageSize || 20);

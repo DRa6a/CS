@@ -753,6 +753,8 @@
       setOfflineMode(false);
       SI.wsConnect();
       refreshHeader();
+      /* 登录后把服务端的主题 / 字号 / 解析等偏好合并到本机 */
+      SI.pullSettings();
       loadSide();
       /* 第 4 个参数是对应的 WS 推送类型：WS 活着时轮询空转，断开后自动接管 */
       SI.poll('side', function () { return loadSide(); }, 6000, 'entries');

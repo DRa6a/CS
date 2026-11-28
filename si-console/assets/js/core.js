@@ -22,6 +22,8 @@
     user: null,
     server: null,
     theme: 'light',
+    /* 界面字号缩放：1 / 1.1 / 1.2 */
+    fontScale: 1,
     target: 'self',
     /* 聊天页单独记住发送对象，默认全服，不跟点歌对象互相影响 */
     chatTarget: '__all__',
@@ -35,7 +37,11 @@
     /* 服务器启动时间：本地缓存的命名空间，重启后旧缓存自动失效 */
     serverStartedAt: 0,
     /* 点歌音源：server=跟随服务器(si.json 的 musicSource) / netease / external / auto */
-    musicSource: 'server'
+    musicSource: 'server',
+    /* 解析策略：默认关闭，地址默认由 /api/me.server.parse.base 填充 */
+    parseEnabled: false,
+    parseBase: '',
+    parseMode: 'auto'
   };
 
   function load() {
@@ -79,10 +85,22 @@
   };
   window.SI = SI;
 
+  /* 需要跨设备同步到 /api/settings 的字段 */
+  var SYNC_KEYS = ['theme', 'fontScale', 'feedFilter', 'chatPageSize', 'localCache',
+    'parseEnabled', 'parseBase', 'parseMode'];
+  var suppressSync = false;
+
   SI.save = function () {
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
   };
-  SI.set = function (patch) { Object.assign(state, patch); SI.save(); };
+  SI.set = function (patch) {
+    Object.assign(state, patch);
+    SI.save();
+    /* 改了同步字段就 800ms 防抖上传；拉取时由 suppressSync 避免回传 */
+    if (!suppressSync && SYNC_KEYS.some(function (k) {
+      return Object.prototype.hasOwnProperty.call(patch, k);
+    })) SI.pushSettings();
+  };
   SI.reset = function () { Object.assign(state, DEFAULTS); SI.save(); };
   SI.apiBase = function () { return String(state.baseUrl || '').replace(/\/+$/, ''); };
 
@@ -507,6 +525,43 @@
       clearTimeout(t); t = setTimeout(function () { fn.apply(self, args); }, ms);
     };
   };
+  /* ------------------------------------------------------ 跨设备设置同步
+     登录后 GET /api/settings 合并到本机（服务端为空则上传本机全量）；
+     之后修改同步字段 800ms 防抖 POST 全量。 */
+  function settingsPayload() {
+    var out = {};
+    SYNC_KEYS.forEach(function (k) { out[k] = state[k]; });
+    return out;
+  }
+  SI.pushSettings = SI.debounce(function () {
+    if (!state.token) return;
+    SI.api('/api/settings', { method: 'POST', body: settingsPayload() }).catch(function () {});
+  }, 800);
+  SI.pullSettings = async function () {
+    if (!state.token) return;
+    try {
+      var r = await SI.api('/api/settings');
+      var remote = (r.data && r.data.settings) || {};
+      var has = SYNC_KEYS.some(function (k) {
+        return remote[k] !== undefined && remote[k] !== null && remote[k] !== '';
+      });
+      if (!has) {
+        await SI.api('/api/settings', { method: 'POST', body: settingsPayload() });
+        return;
+      }
+      var patch = {};
+      SYNC_KEYS.forEach(function (k) {
+        if (remote[k] !== undefined && remote[k] !== null && remote[k] !== '') patch[k] = remote[k];
+      });
+      suppressSync = true;
+      SI.set(patch);
+      suppressSync = false;
+      SI.applyTheme();
+      SI.applyFontScale();
+      SI.emit('settings-pulled', patch);
+    } catch (e) {}
+  };
+
   SI.sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   SI.param = function (name) { return new URLSearchParams(location.search).get(name); };
   SI.initial = function (name) { return (String(name || '?').trim()[0] || '?').toUpperCase(); };
@@ -684,14 +739,19 @@
     if (meta) meta.setAttribute('content', SI.THEME_COLOR[t]);
   };
   SI.toggleTheme = function () {
-    state.theme = state.theme === 'light' ? 'dark' : 'light';
-    SI.save(); SI.applyTheme(); SI.emit('theme', state.theme);
+    SI.set({ theme: state.theme === 'light' ? 'dark' : 'light' });
+    SI.applyTheme(); SI.emit('theme', state.theme);
   };
   SI.setTheme = function (t) {
-    state.theme = t === 'dark' ? 'dark' : 'light';
-    SI.save(); SI.applyTheme(); SI.emit('theme', state.theme);
+    SI.set({ theme: t === 'dark' ? 'dark' : 'light' });
+    SI.applyTheme(); SI.emit('theme', state.theme);
+  };
+  SI.applyFontScale = function () {
+    var v = Number(state.fontScale) || 1;
+    try { document.documentElement.style.zoom = v === 1 ? '' : String(v); } catch (e) {}
   };
   SI.applyTheme();
+  SI.applyFontScale();
 
   /* 另一个标签页改了外观，这边跟着变，不用手动刷新 */
   window.addEventListener('storage', function (e) {
@@ -700,5 +760,6 @@
     var changed = next.theme !== state.theme;
     Object.keys(next).forEach(function (k) { state[k] = next[k]; });
     if (changed) { SI.applyTheme(); SI.emit('theme', state.theme); }
+    SI.applyFontScale();
   });
 })();
