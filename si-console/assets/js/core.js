@@ -28,6 +28,8 @@
     autoRefresh: true,
     /* 聊天板块的筛选：all / chat / event */
     feedFilter: 'all',
+    /* 历史聊天每页条数：10 / 20 / 50 / 100 */
+    chatPageSize: 20,
     /* 点歌音源：server=跟随服务器(si.json 的 musicSource) / netease / external / auto */
     musicSource: 'server'
   };

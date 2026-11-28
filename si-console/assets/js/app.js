@@ -707,9 +707,13 @@
     setHTML('#feedCount', items.length ? items.length + ' 条' : '');
   }
 
-  async function loadChat() {
-    var r = await SI.api('/api/chat');
-    var d = r.data || {};
+  async function loadChat(incoming) {
+    /* 可传入 WS 推来的数据；没有才发 REST。首次和翻页都只取 pageSize 条，不拉全量。 */
+    if (!incoming) {
+      var r = await SI.api('/api/chat', { params: { limit: SI.state.chatPageSize || 20 } });
+      incoming = r.data || {};
+    }
+    var d = incoming || {};
     var incoming = (d.messages || []).slice();
     var seen = {};
     chatBuf.forEach(function (m) { seen[m.id] = 1; });
@@ -751,7 +755,9 @@
     var prevHeight = host.scrollHeight, prevTop = host.scrollTop;
     setFeedMore('正在读取更早的消息…', true);
     try {
-      var r = await SI.api('/api/chat', { params: { limit: 60, before: chatBuf[0].id } });
+      var r = await SI.api('/api/chat', {
+        params: { limit: SI.state.chatPageSize || 20, before: chatBuf[0].id }
+      });
       var d = r.data || {};
       chatHasMore = !!d.hasMore;
       var older = d.messages || [];
@@ -970,6 +976,14 @@
       auto.addEventListener('change', function () {
         SI.set({ autoRefresh: !!this.checked });
         SI.toast(this.checked ? '已开启自动刷新' : '已暂停自动刷新', this.checked ? 'ok' : 'warn');
+      });
+    }
+    var pageSize = $('#chatPageSize');
+    if (pageSize) {
+      pageSize.value = String(SI.state.chatPageSize || 20);
+      pageSize.addEventListener('change', function () {
+        SI.set({ chatPageSize: Number(this.value) || 20 });
+        SI.toast('历史聊天改为每次加载 ' + this.value + ' 条', 'ok', 1800);
       });
     }
     SI.fillTargets($('#defaultTarget'));
