@@ -69,6 +69,8 @@ public class Si implements ModInitializer {
 
 		ServerLifecycleEvents.SERVER_STARTING.register(server -> {
 			SiCore.server = server;
+			// 每次开服都记一次：网页对比这个值决定要不要清掉聊天/历史/网页缓存
+			SiCore.startedAt = System.currentTimeMillis();
 			if (!SiCore.config().enabled) {
 				LOGGER.warn("网页服务已在配置中关闭 (si.json -> enabled=false)");
 				return;

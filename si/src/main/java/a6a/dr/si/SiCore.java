@@ -38,6 +38,8 @@ public final class SiCore {
 
 	public static volatile MinecraftServer server;
 	public static volatile WebServer web;
+	/** 本次服务端启动的时刻（毫秒）。网页用它判断服务器是否重启，从而丢弃本地缓存。 */
+	public static volatile long startedAt;
 
 	private static final Map<UUID, Float> VOLUMES = new ConcurrentHashMap<>();
 	private static final long LAN_TTL_MS = 60_000L;

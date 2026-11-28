@@ -358,6 +358,8 @@ public final class WebServer {
 		body.addProperty("allowBroadcast", config.allowBroadcast);
 		body.addProperty("musicSource", config.musicSource);
 		body.addProperty("externalMusicEnabled", SiCore.external() != null && SiCore.external().enabled());
+		// 老字段保留在顶层；新网页从 server.startedAt 读启动时间戳
+		body.add("server", serverPayload());
 		JsonArray auth = new JsonArray();
 		auth.add("cookie");
 		if (config.tokenAuth) auth.add("bearer");
@@ -1322,6 +1324,7 @@ public final class WebServer {
 		server.addProperty("url", SiCore.baseUrl());
 		server.addProperty("online", OnlineRegistry.size());
 		server.addProperty("allowBroadcast", config.allowBroadcast);
+		server.addProperty("startedAt", SiCore.startedAt);
 		return server;
 	}
 
