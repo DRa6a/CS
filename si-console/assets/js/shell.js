@@ -487,10 +487,9 @@
     }
   }
 
-  async function loadSide() {
-    try {
-      var r = await SI.api('/api/entries');
-      var entries = (r.data && r.data.entries) || [];
+  function applySideData(d) {
+    {
+      var entries = (d && d.entries) || [];
       serverCur = entries.filter(function (e) {
         return e.state === 'PLAYING' || Number(e.playing) > 0;
       }).sort(function (a, b) { return (b.requestedAt || 0) - (a.requestedAt || 0); })[0] || null;
@@ -512,6 +511,13 @@
         if (qc) qc.textContent = queue.length ? '· ' + queue.length + ' 首' : '';
       }
       renderSideNow();
+    }
+  }
+
+  async function loadSide() {
+    try {
+      var r = await SI.api('/api/entries');
+      applySideData(r.data || {});
     } catch (e) {
       if (!serverCur) {
         var host = SI.qs('#sideNow');
@@ -521,6 +527,16 @@
     }
   }
   SI.loadSide = loadSide;
+  /* WS 推送直接喂给同一套渲染逻辑；playing 单独发事件给侧栏「正在播放人数」 */
+  SI.on('ws:entries', function (d) { applySideData(d); });
+  SI.on('ws:playing', function (d) { SI.emit('playing-update', d); });
+  SI.on('ws:players', function (d) {
+    var pill = SI.qs('#statusPill'), text = SI.qs('#statusText');
+    if (!pill || !text || !pill.classList.contains('good')) return;
+    var n = (d && d.server && d.server.online) || (d && d.online) ||
+      (d && d.players && d.players.length) || 0;
+    text.textContent = '已连上 · ' + n + ' 人在线';
+  });
   SI.sideRefreshNow = renderSideNow;
 
   /* ============================================================
@@ -627,11 +643,16 @@
     currentPage = document.body.dataset.page || pageOfFile(location.pathname) || 'request';
     ensureAuth();
     SI.authReady.then(function () {
+      SI.wsConnect();
       refreshHeader();
       loadSide();
-      SI.poll('side', function () { return loadSide(); }, 6000);
+      /* 第 4 个参数是对应的 WS 推送类型：WS 活着时轮询空转，断开后自动接管 */
+      SI.poll('side', function () { return loadSide(); }, 6000, 'entries');
       /* 顶栏的在线人数不用太勤，30 秒一次足够 */
       SI.poll('header', function () { return refreshHeader(); }, 30000);
+      SI.on('ws:fallback', function (s) {
+        if (s === 'closed') { loadSide(); refreshHeader(); }
+      });
     });
     SI.on('web-player', function (s) {
       renderSideNow();
@@ -643,5 +664,6 @@
     /* 只停轮询，不主动 abort：让在途请求走 keepalive 自然结束，
        否则切页时控制台会刷出一排 net::ERR_ABORTED */
     SI.stopAllPolls();
+    SI.wsStop();
   });
 })();

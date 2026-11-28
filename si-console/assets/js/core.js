@@ -296,17 +296,96 @@
     scopedListeners = [];
   };
 
+  /* ------------------------------------------------------ WebSocket 实时通道
+     连接后先收 hello（带 startedAt），随后 entries/chat/playing/players/events 推送。
+     断线指数退避 1s→30s 重连；WS 不可用时轮询自动接管，两者不会并行发同一类请求。 */
+  var ws = null, wsRetry = 0, wsTimer = null, wsStopped = false, wsConnecting = false;
+  var WS_OPEN = 1, WS_CONNECTING = 0;
+
+  function wsUrl() {
+    var base = SI.apiBase();
+    if (!base) return '';
+    try {
+      var u = new URL(base, location.href);
+      u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+      u.pathname = '/ws'; u.search = ''; u.hash = '';
+      /* token 为空时同源 WebSocket 会自动带 Cookie，无需手动拼 */
+      if (state.token) u.searchParams.set('token', state.token);
+      return u.toString();
+    } catch (e) {
+      var proto = /^https:/i.test(base) ? 'wss:' : 'ws:';
+      return base.replace(/^https?:/i, proto) + '/ws' +
+        (state.token ? '?token=' + encodeURIComponent(state.token) : '');
+    }
+  }
+  SI.wsUrl = wsUrl;
+  SI.wsActive = function () { return !!(ws && ws.readyState === WS_OPEN); };
+
+  function scheduleWsReconnect() {
+    if (wsStopped || wsTimer) return;
+    var delay = Math.min(30000, 1000 * Math.pow(2, wsRetry));
+    wsRetry++;
+    wsTimer = setTimeout(function () { wsTimer = null; SI.wsConnect(); }, delay);
+  }
+  SI.wsConnect = function () {
+    if (wsStopped) wsStopped = false;
+    if (typeof WebSocket === 'undefined') return;
+    if (ws && (ws.readyState === WS_OPEN || ws.readyState === WS_CONNECTING)) return;
+    var url = wsUrl();
+    if (!url) return;
+    try { ws = new WebSocket(url); }
+    catch (e) { wsConnecting = false; scheduleWsReconnect(); return; }
+    wsConnecting = true;
+    SI.emit('ws:status', 'connecting');
+    ws.onopen = function () {
+      wsRetry = 0; wsConnecting = false;
+      SI.emit('ws:status', 'open');
+    };
+    ws.onmessage = function (ev) {
+      var d;
+      try { d = JSON.parse(ev.data); } catch (e) { return; }
+      if (!d || !d.type) return;
+      if (d.type === 'hello') {
+        if (d.startedAt) SI.noteStartedAt(d.startedAt);
+        if (d.serverTime) SI.emit('ws:serverTime', d.serverTime);
+      }
+      SI.emit('ws:' + d.type, d.data);
+    };
+    ws.onerror = function () { /* onclose 里统一处理重连 */ };
+    ws.onclose = function () {
+      if (ws === this) ws = null;
+      wsConnecting = false;
+      SI.emit('ws:status', 'closed');
+      scheduleWsReconnect();
+    };
+  };
+  SI.wsStop = function () {
+    wsStopped = true;
+    if (wsTimer) { clearTimeout(wsTimer); wsTimer = null; }
+    if (ws) { try { ws.close(); } catch (e) {} ws = null; }
+    wsConnecting = false; wsRetry = 0;
+  };
+  /* 连上 / 断开时通知页面立刻补一次数据，不必等下一轮轮询 */
+  SI.on('ws:status', function (s) {
+    if (s === 'open' || s === 'closed') SI.emit('ws:fallback', s);
+  });
+
   /* ------------------------------------------------------ polling */
   /**
    * 轮询。用户在设置里关掉「自动刷新」后，这里只保留定时器、不再发请求，
    * 重新打开时下一次 tick 会自动恢复，不用刷新页面。
    */
-  SI.poll = function (key, fn, ms) {
+  SI.poll = function (key, fn, ms, wsType) {
     SI.stopPoll(key);
     var alive = true, timer = null;
     var tick = async function () {
       if (!alive) return;
       if (document.hidden || state.autoRefresh === false) { timer = setTimeout(tick, ms); return; }
+      /* WS 连着时这类数据由推送负责，轮询只空转检查，避免重复并行请求 */
+      if (wsType) {
+        if (SI.wsActive()) { timer = setTimeout(tick, ms); return; }
+        if (wsConnecting) { timer = setTimeout(tick, 1500); return; }
+      }
       try { await fn(); } catch (e) {}
       if (alive) timer = setTimeout(tick, ms);
     };

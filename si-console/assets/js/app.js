@@ -788,21 +788,24 @@
 
   function byAt(a, b) { return (Number(a.at) || 0) - (Number(b.at) || 0); }
 
-  async function loadEvents(incremental) {
-    var r = await SI.api('/api/events', {
-      params: { since: incremental ? eventSeq : 0, limit: 200, types: EVENT_TYPES }
-    });
-    var d = r.data || {};
+  async function loadEvents(incoming, incremental) {
+    if (!incoming) {
+      var r = await SI.api('/api/events', {
+        params: { since: incremental ? eventSeq : 0, limit: 200, types: EVENT_TYPES }
+      });
+      incoming = r.data || {};
+    }
+    var d = incoming || {};
     eventSeq = Number(d.latest) || eventSeq;
-    var incoming = d.events || [];
+    var rows = d.events || [];
     if (incremental) {
       var seen = {};
       eventBuf.forEach(function (e) { seen[e.id] = 1; });
-      incoming.forEach(function (e) { if (!seen[e.id]) eventBuf.push(e); });
+      rows.forEach(function (e) { if (!seen[e.id]) eventBuf.push(e); });
       eventBuf.sort(byAt);
       if (eventBuf.length > FEED_MAX) eventBuf = eventBuf.slice(eventBuf.length - FEED_MAX);
     } else {
-      eventBuf = incoming.slice().sort(byAt);
+      eventBuf = rows.slice().sort(byAt);
     }
     renderFeed();
   }
@@ -869,7 +872,7 @@
         input.value = '';
         count();
         await loadChat();
-        loadEvents(true).catch(function () {});
+        loadEvents(null, true).catch(function () {});
       } catch (e) { SI.toast(friendly(e), 'error'); }
       busy(btn, false);
     }
@@ -881,7 +884,7 @@
     });
     if ($('#btnRefreshFeed')) $('#btnRefreshFeed').addEventListener('click', function () {
       loadChat().catch(function (e) { SI.toast(friendly(e), 'error'); });
-      loadEvents(false).catch(function (e) { SI.toast(friendly(e), 'error'); });
+      loadEvents(null, false).catch(function (e) { SI.toast(friendly(e), 'error'); });
     });
     if ($('#btnExportFeed')) $('#btnExportFeed').addEventListener('click', function () {
       var items = feedItems().map(function (it) {
@@ -913,12 +916,21 @@
     } catch (e) { setHTML('#onlineHint', ''); }
 
     try { await loadChat(); } catch (e) { setHTML('#feedList', empty(friendly(e), '', '!')); }
-    try { await loadEvents(false); } catch (e) {
+    try { await loadEvents(null, false); } catch (e) {
       if (!$('#feedList') || !$('#feedList').children.length) setHTML('#feedList', empty(friendly(e), '', '!'));
     }
 
-    SI.poll('chat', function () { return loadChat(); }, 6000);
-    SI.poll('events', function () { return loadEvents(true); }, 6000);
+    /* WS 活着时这两个轮询空转，推送直接走下面的订阅；断开后自动接管 */
+    SI.poll('chat', function () { return loadChat(); }, 6000, 'chat');
+    SI.poll('events', function () { return loadEvents(null, true); }, 6000, 'events');
+    SI.onScoped('ws:chat', function (d) { loadChat(d).catch(function () {}); });
+    SI.onScoped('ws:events', function (d) { loadEvents(d, true).catch(function () {}); });
+    SI.onScoped('ws:fallback', function (s) {
+      if (s === 'closed') {
+        loadChat().catch(function () {});
+        loadEvents(null, true).catch(function () {});
+      }
+    });
   }
 
   /* ============================================================ 设置 */
