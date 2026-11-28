@@ -380,10 +380,10 @@ border-radius: 22px;
 
 `/api/request` 的取地址默认走网易云。为支持「按方案文档适配的第三方服务」作为替代音源，后端新增一套**独立、无鉴权**的解析层（`ExternalSource`），只负责把歌曲 id 换成可播放直链——**不接收也不发送网易云 cookie**，绑定账号与否都不影响它。
 
-**两种切换方式（两者都支持）**
+**两种切换方式（服务端）**
 
 1. **配置默认**（`si.json` 的 `musicSource`）：`netease`（默认）/ `external` / `auto`（适配服务优先、拿不到回退网易云）。
-2. **点歌请求体覆盖**：`POST /api/request` 的 JSON 带上 `source` 字段（`netease` / `external` / `auto`），单次请求临时覆盖默认值。前端两处控件（点歌主页「音源」+ 设置页「点歌音源」）即为此提供 UI（见 6.1.1）。
+2. **点歌请求体覆盖**：`POST /api/request` 的 JSON 带上 `source` 字段（`netease` / `external` / `auto`），单次请求临时覆盖默认值。网页现由「设置 → 高级 · 解析策略」统一控制（见 6.1.1）。
 
 **相关配置项（`si.json`）**
 
@@ -409,40 +409,27 @@ border-radius: 22px;
 
 > 元数据（搜索 / 歌单 / 我喜欢）仍走网易云；本适配服务只覆盖「id → 直链」这一段，与文档里「仅解析」的范围一致。
 
-### 6.1.1 网页端音源开关（只影响本次点歌，不改服务端配置）
+### 6.1.1 网页端解析策略（默认关闭，设置页统一控制）
 
-点歌最终走哪套解析，完全由这次 `/api/request` 请求体里的 `source` 字段决定。网页提供两处控件来填这个字段——**它们只写入本地 `SI.state.musicSource`，由 `requestSong` 透传为请求体 `source`，不读、也不写服务端 `si.json` 配置（即「不影响 API 服务」与真实地址）。**
+网页不再提供点歌主页的「音源」下拉，也不写 `SI.state.musicSource`；改由「设置 → 高级 · 解析策略」统一配置：
 
-**控件一 · 点歌主页（玩家向，`index.html`）**
-
-- 位置：「放给谁听」右侧，同排一栏。
-- 控件：`#requestSource` 下拉，4 个选项：
-
-| 显示 | value | 行为 |
-|---|---|---|
-| 跟随服务器 | `server` | 不带 `source`，用服务端 `musicSource` 默认值 |
-| 网易云 | `netease` | 强制本次点歌走网易云解析（带 cookie，支持 VIP） |
-| 适配服务 | `external` | 强制本次点歌走适配服务解析（无 cookie） |
-| 自动（优先适配） | `auto` | 适配服务优先，失败回退网易云 |
-
-- 选区写入 `SI.state.musicSource`（`si_console_state_v2`），跨页面保持；刷新后仍是上次选择。
-
-**控件二 · 设置页（服主 / 开发者，`settings.html`）**
-
-- 位置：设置 → 给服主 / 开发者 → 「点歌音源（覆盖服务器默认）」`#musicSource`，同样 4 选项。
-- 与主页控件驱动**同一个** `SI.state.musicSource`，两处互相同步；选「跟随服务器」即放弃覆盖、用服务器配置。
-- 说明文案提示：服务器默认在 `si.json.musicSource` 设置。
+| 设置项 | key | 默认 | 说明 |
+|---|---|---|---|
+| 开启歌曲解析 | `parseEnabled` | `false` | 关闭时点歌固定带 `source:'server'`（跟随服务器） |
+| 解析服务地址 | `parseBase` | `/api/me.server.parse.base` | 有值时开启解析后带 `source:'external'`，留空则 `source:'auto'`；可点「恢复默认」 |
+| 解析模式 | `parseMode` | `auto` | 跨设备同步字段，服务端可作为模式提示 |
 
 **透传逻辑（`app.js` 的 `SI.requestSong`）**
 
 ```js
-var src = SI.state.musicSource;
-if (src && src !== 'server') body.source = src;   // 仅非『跟随服务器』时带 source
+body.source = SI.state.parseEnabled
+  ? (SI.state.parseBase ? 'external' : 'auto')
+  : 'server';
 ```
 
-即只有用户显式选了「网易云 / 适配服务 / 自动」才会在请求里带 `source`；选「跟随服务器」时不带，由服务端按 `musicSource` 决定。响应 `source` 字段回显实际用的音源（`netease` / `external` / `fallback` / `direct`），可在调试台核对。
+即：解析默认关闭，仅当用户在设置页开启后才改走适配服务。搜索始终不带解析参数，已登录时带 `withCookie=true`，由服务端用绑定的网易云 cookie 搜索。上述字段通过 `/api/settings` 跨设备同步（见 6.4）。
 
-> 两个控件都不发送 cookie、不连接适配服务、不读取 `si.json`；适配服务的开关与地址只在服务端 `si.json`（见上表），前端无感知。切换到「适配服务 / 自动」后，若 `externalMusicEnabled=false`，服务端会忽略该选择并回退网易云，响应 `source` 仍会体现真实走向。
+> 前端不发送 cookie、不直连解析服务、不读取 `si.json`；服务端默认值只用于填入输入框和「恢复默认」。响应 `source` 字段回显实际音源（`netease` / `external` / `fallback` / `direct`），可在调试台核对。
 
 ## 7. 接口缺口：能否查看「某个登录玩家在听什么」
 
@@ -517,7 +504,7 @@ if (src && src !== 'server') body.source = src;   // 仅非『跟随服务器』
 
 | 存储 | 键 | 内容 |
 |---|---|---|
-| 会话偏好 | `si_console_state_v2` | `baseUrl, token, username, user, server, theme, target, chatTarget, autoRefresh, feedFilter, musicSource` |
+| 会话偏好 | `si_console_state_v2` | `baseUrl, token, username, user, server, theme, fontScale, target, chatTarget, autoRefresh, feedFilter, chatPageSize, localCache, serverStartedAt, parseEnabled, parseBase, parseMode` |
 | 封面缓存 | `si_cover_cache_v1` | `{ "歌名\|歌手": "封面 URL" }` |
 | 侧栏展开 | `si_side_open_v1` | `"1"` / `"0"` |
 
