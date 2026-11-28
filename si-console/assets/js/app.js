@@ -196,13 +196,33 @@
   };
 
   /* ------------------------------------------------------ modal */
+  var DISCLAIMER_HTML =
+    '<button class="icon-btn close" data-close style="float:right">✕</button>' +
+    '<h3>免责声明</h3>' +
+    '<div class="disclaimer-body">' +
+      '<p>本点歌台为开源项目，由使用者自行部署、配置与运营。使用前请仔细阅读：</p>' +
+      '<p><b>1. 关于 Cookie 与会员歌曲</b><br>' +
+        '绑定网易云账号后，服务器会在本地保存 Cookie，用于代你搜索和获取歌曲信息。' +
+        '若把包含 Cookie 的链接或口令分发给服务器成员，使他人借此播放你账号有权限的 VIP / 会员歌曲，' +
+        '可能违反网易云音乐用户协议及相关规定，并可能导致账号受限。请勿扩散此类链接。</p>' +
+      '<p><b>2. 关于解析服务</b><br>' +
+        '「解析策略」是实验功能，对接的第三方适配服务可能未经授权解析受版权保护的内容，' +
+        '其合法性与可用性由该服务及使用者自行承担。本项目不对解析结果或第三方服务行为作任何保证。</p>' +
+      '<p><b>3. 责任范围</b><br>' +
+        '你应对自己部署、分享、使用本点歌台的行为负责。因分发带 Cookie 的链接、开启解析或播放受版权保护内容' +
+        '而产生的账号风险、法律责任或第三方索赔，由使用者自行承担，与本项目作者及贡献者无关。</p>' +
+      '<p>继续使用即表示你已阅读并同意本声明。</p>' +
+    '</div>' +
+    '<div class="row" style="justify-content:flex-end;margin-top:18px">' +
+      '<button class="btn btn-primary" data-close>我知道了</button></div>';
+
   function openModal(html) {
     var host = $('#modalHost'); if (!host) return;
     host.innerHTML = '<div class="modal-mask"><div class="modal">' + html + '</div></div>';
     SI.qsa('.modal-mask').forEach(function (mask) {
       mask.addEventListener('click', function (e) { if (e.target === mask) closeModal(); });
     });
-    var x = $('.modal [data-close]'); if (x) x.addEventListener('click', closeModal);
+    $$('.modal [data-close]').forEach(function (x) { x.addEventListener('click', closeModal); });
   }
   function closeModal() { var h = $('#modalHost'); if (h) h.innerHTML = ''; }
   SI.openModal = openModal; SI.closeModal = closeModal;
@@ -1003,6 +1023,12 @@
         });
         showMsg('#neteaseResult', '');
       });
+    });
+
+    var btnDisclaimer = $('#btnDisclaimer');
+    if (btnDisclaimer) btnDisclaimer.addEventListener('click', function (e) {
+      e.preventDefault();
+      openModal(DISCLAIMER_HTML);
     });
 
     var theme = $('#themeToggle');
