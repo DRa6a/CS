@@ -43,7 +43,13 @@ public final class RequestLog {
 		public String target;
 		public String title;
 		public String artist;
+		/** 实际推给客户端的音频地址（可能经过解析） */
 		public String url;
+		/** 解析前的地址：网易云歌曲页或玩家手填的直链 */
+		public String originalUrl = "";
+		/** 网易云歌曲 id，手填直链时为 0 */
+		public long songId;
+		public long durationMs;
 		public boolean broadcast;
 		public long requestedAt;
 		public String state = QUEUED;

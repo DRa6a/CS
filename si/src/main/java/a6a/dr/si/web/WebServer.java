@@ -339,7 +339,7 @@ public final class WebServer {
 			case "/api/playlist" -> apiPlaylist(exchange);
 			case "/api/liked" -> apiLiked(exchange);
 			case "/api/request" -> apiRequest(exchange);
-			case "/api/entries" -> apiEntries(exchange);
+			case "/api/entries", "/api/history" -> apiEntries(exchange);
 			case "/api/playing" -> apiPlaying(exchange);
 			case "/api/message" -> apiMessage(exchange);
 			case "/api/chat" -> apiChat(exchange);
@@ -874,6 +874,8 @@ public final class WebServer {
 		String artist = str(body, "artist");
 		String rawUrl = str(body, "url");
 		long songId = longValue(body, "id");
+		long durationMs = longValue(body, "duration");
+		String suppliedOriginal = str(body, "originalUrl");
 		String targetName = str(body, "target");
 		boolean broadcast = ALL.equals(targetName) && config.allowBroadcast;
 
@@ -1012,6 +1014,17 @@ public final class WebServer {
 		entry.title = title;
 		entry.artist = artist;
 		entry.url = url;
+		entry.songId = songId;
+		entry.durationMs = durationMs;
+		// 历史里要能复制「解析前」的链接：优先前端显式给的，其次按 id 还原网易云歌曲页，
+		// 手填直链（没有 id）就用玩家填的原地址。
+		if (!suppliedOriginal.isBlank()) {
+			entry.originalUrl = suppliedOriginal;
+		} else if (songId > 0) {
+			entry.originalUrl = "https://music.163.com/song?id=" + songId;
+		} else {
+			entry.originalUrl = rawUrl;
+		}
 		entry.broadcast = broadcast;
 		entry.requestedAt = now;
 		entry.state = RequestLog.QUEUED;
@@ -1052,10 +1065,20 @@ public final class WebServer {
 		}
 		JsonArray array = new JsonArray();
 		for (RequestLog.Entry entry : SiCore.requests().recent(config.historySize)) {
+			String target = entry.target == null ? "" : entry.target;
+			String targetName = entry.broadcast ? "全服"
+					: (target.isBlank() || target.equalsIgnoreCase(entry.player) ? "自己" : target);
 			JsonObject item = new JsonObject();
 			item.addProperty("id", entry.id);
 			item.addProperty("player", entry.player);
-			item.addProperty("target", entry.target == null ? "" : entry.target);
+			item.addProperty("target", target);
+			// 新字段：明确「由谁点给谁」以及解析前的链接，老字段全部保留
+			item.addProperty("targetName", targetName);
+			item.addProperty("from", entry.player);
+			item.addProperty("to", targetName);
+			item.addProperty("originalUrl", entry.originalUrl == null ? "" : entry.originalUrl);
+			item.addProperty("durationMs", entry.durationMs);
+			item.addProperty("songId", entry.songId);
 			item.addProperty("title", entry.title);
 			item.addProperty("artist", entry.artist);
 			item.addProperty("state", entry.state);
