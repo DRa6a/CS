@@ -36,8 +36,6 @@
     localCache: true,
     /* 服务器启动时间：本地缓存的命名空间，重启后旧缓存自动失效 */
     serverStartedAt: 0,
-    /* 点歌音源：server=跟随服务器(si.json 的 musicSource) / netease / external / auto */
-    musicSource: 'server',
     /* 解析策略：默认关闭，地址默认由 /api/me.server.parse.base 填充 */
     parseEnabled: false,
     parseBase: '',

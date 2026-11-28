@@ -317,13 +317,6 @@
     }, 20000);
     bindRequestButtons(results, function () { return targetValue('#requestTarget'); });
 
-    /* 音源开关：只决定这次点歌请求带哪个 source，不写入、也不改服务端配置 */
-    var srcSel = $('#requestSource');
-    if (srcSel) {
-      srcSel.value = SI.state.musicSource || 'server';
-      srcSel.addEventListener('change', function () { SI.set({ musicSource: this.value }); });
-    }
-
     /* 内置网页的「用直链点歌」：音频地址 + 可选歌名 */
     var btnRaw = $('#btnRaw');
     if (btnRaw) btnRaw.addEventListener('click', async function () {
