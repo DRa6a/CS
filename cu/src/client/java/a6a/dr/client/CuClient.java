@@ -6,6 +6,7 @@ import a6a.dr.cu.hud.LyricHud;
 import a6a.dr.cu.input.CuKeys;
 import a6a.dr.cu.lyric.LyricService;
 import a6a.dr.cu.mention.MentionState;
+import a6a.dr.cu.mention.WebOnlineRegistry;
 import a6a.dr.cu.net.Packets;
 import a6a.dr.cu.play.PlayApproval;
 import a6a.dr.cu.timeline.TimelineScreen;
@@ -73,10 +74,20 @@ public class CuClient implements ClientModInitializer {
 							.withStyle(ChatFormatting.GRAY)), true));
 		});
 
+		// 网页在线玩家名单：进服拉一次，之后每 30 秒刷新一次（只给 @ 补全 / TAB 列表用）
+		ClientPlayNetworking.registerGlobalReceiver(Packets.WebPlayers.TYPE, (payload, context) ->
+				WebOnlineRegistry.update(payload.names()));
+		ClientPlayConnectionEvents.JOIN.register((handler, sender, client) -> requestWebPlayers());
+
 		// 主线程只处理队列里的轻量任务（发状态、压背景音乐），顺便响应时间轴快捷键
 		final boolean[] keyMigrationDone = {false};
+		final int[] webPlayersTick = {0};
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			AudioEngine.get().tick();
+			if (client.getConnection() != null && ++webPlayersTick[0] >= 600) {
+				webPlayersTick[0] = 0;
+				requestWebPlayers();
+			}
 			// 旧版本把默认 M 存进了 options.txt；只迁移一次，之后玩家自己改的键不再被动
 			if (!keyMigrationDone[0] && !config.timelineKeyMigrated) {
 				keyMigrationDone[0] = CuKeys.migrateLegacyBinding(client);
@@ -95,8 +106,18 @@ public class CuClient implements ClientModInitializer {
 			AudioEngine.get().stopAll("已断开连接");
 			PlayApproval.clear();
 			MentionState.clear();
+			WebOnlineRegistry.clear();
 			LyricService.get().reset();
 		});
+	}
+
+	private static void requestWebPlayers() {
+		try {
+			if (ClientPlayNetworking.canSend(Packets.RequestWebPlayers.TYPE)) {
+				ClientPlayNetworking.send(new Packets.RequestWebPlayers());
+			}
+		} catch (Exception ignored) {
+		}
 	}
 
 	/** 拒绝 / 不接收的歌按「已播完」回报，避免服务端一直挂在排队中 */

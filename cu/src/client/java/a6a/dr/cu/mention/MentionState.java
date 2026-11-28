@@ -99,7 +99,8 @@ public final class MentionState {
 			clear();
 			return;
 		}
-		String name = matches.get(Math.max(0, Math.min(selected, matches.size() - 1)));
+		String display = matches.get(Math.max(0, Math.min(selected, matches.size() - 1)));
+		String name = MentionService.insertName(display);
 		String newValue = value.substring(0, at + 1) + name + " " + value.substring(cursor);
 		// setValue 会同步回调 ChatScreen.onEdited，这里打个标记，
 		// 让别家模组（MojiDrop 的颜文字补全）别把这次程序化修改当成玩家输入
