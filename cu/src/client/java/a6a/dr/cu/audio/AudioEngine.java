@@ -59,7 +59,8 @@ public final class AudioEngine {
 	public static final int STATE_PLAYING = 1;
 	public static final int STATE_DONE = 2;
 	public static final int STATE_FAILED = 3;
-	/** 没播完就被停掉 / 被新歌打断 */
+	/** 已废弃：服务端现在把 4 也映射为「已播完」，客户端统一报 2 */
+	@Deprecated
 	public static final int STATE_SKIPPED = 4;
 
 	private static final String UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -323,8 +324,12 @@ public final class AudioEngine {
 	}
 
 	/**
-	 * 把一首歌移出队列。被移掉的歌会回报「已切歌」，网页上不会一直挂在
-	 * 「排队中 / 播放中」；移掉的若是当前这首，播放线程会立刻接着播下一首。
+	 * 把一首歌移出队列。没有「被切掉」状态了：
+	 * <ul>
+	 *   <li>正在播的：立即按「已播完」回报，播放线程接着播下一首；</li>
+	 *   <li>排队中的：先记一个延迟标记、界面上不再显示；等调度到它时再回报「已播完」并跳过播放，
+	 *       这样它在服务端的排队顺序不会被打乱。</li>
+	 * </ul>
 	 */
 	public boolean remove(String requestId) {
 		if (requestId == null || requestId.isBlank()) return false;
@@ -332,7 +337,7 @@ public final class AudioEngine {
 		if (cur != null && !cur.cancelled && requestId.equals(cur.requestId)) {
 			cur.cancelled = true;
 			flushLine();
-			report(cur, STATE_SKIPPED, "已从队列移除");
+			report(cur, STATE_DONE, "已从队列移除");
 			bump();
 			return true;
 		}
@@ -345,13 +350,12 @@ public final class AudioEngine {
 				}
 			}
 			if (removed != null) {
-				queue.remove(removed);
 				removed.cancelled = true;
+				removed.reportWhenScheduled = true;
 				bump();
 			}
 		}
 		if (removed == null) return false;
-		report(removed, STATE_SKIPPED, "已从队列移除");
 		invalidatePrefetch();
 		return true;
 	}
@@ -380,7 +384,7 @@ public final class AudioEngine {
 		if (currentId != null && !keepCurrent) {
 			cur.cancelled = true;
 			flushLine();
-			report(cur, STATE_SKIPPED, "已调整播放顺序");
+			report(cur, STATE_DONE, "已调整播放顺序");
 			requeued = new Job(cur.payload);
 			available.putIfAbsent(currentId, requeued);
 			currentId = null;
@@ -427,7 +431,7 @@ public final class AudioEngine {
 	/**
 	 * 停止当前播放并清空队列。
 	 *
-	 * <p>没播完的那些会向服务端报 {@link #STATE_SKIPPED}——否则网页上会一直停在
+	 * <p>没播完的那些统一按「已播完」回报——否则网页上会一直停在
 	 * 「播放中」，看起来像卡住了。</p>
 	 */
 	public void stopAll(String reason) {
@@ -437,7 +441,7 @@ public final class AudioEngine {
 			job.cancelled = true;
 			// 把缓冲区里还没播完的残留直接丢掉，比关掉再重开设备快得多
 			flushLine();
-			report(job, STATE_SKIPPED, reason);
+			report(job, STATE_DONE, reason);
 		}
 		clearQueue(reason);
 		mainThreadTasks.add(MusicDucker::restore);
@@ -457,7 +461,7 @@ public final class AudioEngine {
 		if (job != null) {
 			job.cancelled = true;
 			flushLine();
-			report(job, STATE_SKIPPED, "被新歌打断");
+			report(job, STATE_DONE, "被新歌打断");
 		}
 		Job next = new Job(payload);
 		queue.addFirst(next);
@@ -469,7 +473,7 @@ public final class AudioEngine {
 	private void clearQueue(String reason) {
 		for (Job queued : queue) {
 			queued.cancelled = true;
-			report(queued, STATE_SKIPPED, reason);
+			report(queued, STATE_DONE, reason);
 		}
 		queue.clear();
 		List<CompletableFuture<Path>> stale = new ArrayList<>(prefetched.values());
@@ -487,7 +491,11 @@ public final class AudioEngine {
 			} catch (InterruptedException e) {
 				return;
 			}
-			if (job.cancelled) continue;
+			if (job.cancelled) {
+				// 排队时被叉掉的歌：轮到它的时候才回报「已播完」，直接跳过播放
+				if (job.reportWhenScheduled) report(job, STATE_DONE, "已从队列移除");
+				continue;
+			}
 			current.set(job);
 			bump();
 			try {
@@ -851,6 +859,8 @@ public final class AudioEngine {
 		final String requester;
 		final boolean broadcast;
 		volatile boolean cancelled;
+		/** 排队时被叉掉：调度到这一首时再回报「已播完」 */
+		volatile boolean reportWhenScheduled;
 		volatile long startedAt = 0L;
 
 		Job(Packets.Play payload) {
