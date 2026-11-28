@@ -127,6 +127,8 @@ public final class WsHub {
 
 	private void route(Socket socket) {
 		try {
+			// 握手阶段给个超时，避免半开连接把虚拟线程一直挂住
+			socket.setSoTimeout(15_000);
 			byte[] head = readHead(socket.getInputStream());
 			if (head == null) {
 				socket.close();
@@ -241,6 +243,8 @@ public final class WsHub {
 		OutputStream out = socket.getOutputStream();
 		out.write(response.getBytes(StandardCharsets.ISO_8859_1));
 		out.flush();
+		// 握手完成后恢复阻塞读：WebSocket 可能长时间没有上行帧
+		socket.setSoTimeout(0);
 
 		Client client = new Client(socket, session);
 		clients.add(client);
