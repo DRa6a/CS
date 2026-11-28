@@ -585,6 +585,18 @@
     return (d.getMonth() + 1) + ' 月 ' + d.getDate() + ' 日';
   }
 
+  /* 点歌记录：文本形如「点歌《title》 - artist」，链接可能在消息上，也可能在 detail 里 */
+  function songMessageParts(m) {
+    var text = String(m.text || '');
+    var mm = text.match(/《([^》]+)》\s*[-—–]?\s*(.*)$/);
+    var title = mm ? mm[1] : text.replace(/^点歌\s*/, '');
+    var artist = mm ? String(mm[2] || '').trim() : '';
+    var detail = m.detail;
+    if (typeof detail === 'string') { try { detail = JSON.parse(detail); } catch (e) { detail = null; } }
+    var url = m.originalUrl || (detail && detail.originalUrl) || '';
+    return { title: title || text, artist: artist, url: url };
+  }
+
   function feedHtml(items) {
     var out = '', lastDay = '';
     items.forEach(function (it) {
@@ -595,12 +607,28 @@
       }
       if (it.kind === 'chat') {
         var m = it.msg;
-        out += '<div class="chat-msg' + (m.mine ? ' mine' : '') + '">' +
-          SI.avatar(m.name, m.avatar) +
-          '<div class="body"><div class="who">' + esc(m.name) +
-            (m.source === 'web' ? ' ' + badge('网页', 'info') : '') +
-            ' · ' + esc(SI.fmtTime(m.at)) + '</div>' +
-          '<div class="bubble">' + esc(m.text) + '</div></div></div>';
+        if (m.source === 'song') {
+          /* 点歌是「做了什么」，不是普通聊天：单独一种卡片，带点歌徽章和可点的歌名 */
+          var parts = songMessageParts(m);
+          var name = parts.url
+            ? '<a class="song-link" href="' + esc(parts.url) + '" target="_blank" rel="noopener">' +
+              esc(parts.title) + '</a>'
+            : esc(parts.title);
+          out += '<div class="feed-song">' +
+            SI.avatar(m.name, m.avatar) +
+            '<div class="body"><div class="who">' + esc(m.name) +
+              ' ' + badge('点歌', 'hot') + ' · ' + esc(SI.fmtTime(m.at)) + '</div>' +
+            '<div class="bubble song-bubble">' + name +
+              (parts.artist ? '<span class="song-artist"> - ' + esc(parts.artist) + '</span>' : '') +
+            '</div></div></div>';
+        } else {
+          out += '<div class="chat-msg' + (m.mine ? ' mine' : '') + '">' +
+            SI.avatar(m.name, m.avatar) +
+            '<div class="body"><div class="who">' + esc(m.name) +
+              (m.source === 'web' ? ' ' + badge('网页', 'info') : '') +
+              ' · ' + esc(SI.fmtTime(m.at)) + '</div>' +
+            '<div class="bubble">' + esc(m.text) + '</div></div></div>';
+        }
       } else {
         var e = it.ev;
         var cls = EVENT_CLS[e.type] || '';

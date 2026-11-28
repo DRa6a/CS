@@ -559,6 +559,18 @@ main.wrap { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; p
   background: linear-gradient(135deg, rgba(238,110,158,.22), rgba(190,121,220,.18));
   border-color: rgba(238, 110, 158, .32); border-top-left-radius: 16px; border-top-right-radius: 5px;
 }
+/* 点歌记录：和普通聊天区分开，歌名有链接时可点开原曲 */
+.feed-song { display: flex; gap: 11px; align-items: flex-start; }
+.feed-song .body { max-width: 78%; }
+.feed-song .who { font-size: 11px; color: var(--dim); margin-bottom: 5px; }
+.song-bubble {
+  background: linear-gradient(135deg, rgba(238,110,158,.13), rgba(190,121,220,.10));
+  border-color: rgba(238,110,158,.26);
+}
+.song-link { color: var(--primary); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.song-link:hover { color: var(--primary-2); }
+.song-artist { color: var(--muted); }
+
 .chat-compose { display: flex; gap: 10px; margin-top: 16px; }
 .chat-compose .input { flex: 1; }
 .chat-compose .small { flex: none; white-space: nowrap; }
