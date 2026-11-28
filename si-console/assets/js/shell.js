@@ -410,6 +410,15 @@
   /* 记住上一次渲染的「歌」和「队列」，内容没变就不重建 DOM，
      否则每 500ms 的播放进度事件都会让封面重新加载、音量条被拽回原位。 */
   var sideKey = '', sidePlaying = null, sideQueueSig = '';
+  /* 播放历史缓存：按 startedAt 命名空间，重启服务器自动失效；写入节流 */
+  var saveHistoryCache = SI.debounce(function (entries) {
+    SI.cacheSet('history_cache', { entries: entries.slice(0, 60) });
+  }, 1000);
+  function restoreSideCache() {
+    var cached = SI.cacheGet('history_cache');
+    if (cached && cached.entries && cached.entries.length) applySideData({ entries: cached.entries });
+  }
+  SI.restoreSideCache = restoreSideCache;
 
   function setSideOpen(v) {
     var panel = SI.qs('#sidePanel'), mask = SI.qs('#sideMask'), toggle = SI.qs('#sideToggle');
@@ -563,6 +572,7 @@
   function applySideData(d) {
     {
       var entries = (d && d.entries) || [];
+      if (entries.length) saveHistoryCache(entries);
       serverCur = entries.filter(function (e) {
         return SI.entryState(e) === 'PLAYING' || Number(e.playing) > 0;
       }).sort(function (a, b) { return (b.requestedAt || 0) - (a.requestedAt || 0); })[0] || null;
@@ -724,8 +734,9 @@
     renderSideShell();
     currentPage = document.body.dataset.page || pageOfFile(location.pathname) || 'request';
 
-    /* 1) 检查本地缓存：聊天 / 页面壳的数据由各 init 从 localStorage 先画出来 */
+    /* 1) 检查本地缓存：聊天 / 页面壳由各 init 读，侧栏历史在这里先画出来 */
     showLoader('检查本地缓存…', 20);
+    restoreSideCache();
     setTimeout(function () {
       /* 2) 连接服务器 */
       showLoader('连接服务器…', 55);
