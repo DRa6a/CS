@@ -143,9 +143,10 @@
     try {
       var body = { id: Number(song.id) || 0, name: song.name || '', artist: song.artist || '',
                 url: song.url || '', target: target || 'self' };
-      // 音源选择：server=跟随服务器默认；其它值覆盖服务器默认
-      var src = SI.state.musicSource;
-      if (src && src !== 'server') body.source = src;
+      /* 解析默认关闭：开启后才按 parseBase 决定 external / auto，否则跟随服务器 */
+      body.source = SI.state.parseEnabled
+        ? (SI.state.parseBase ? 'external' : 'auto')
+        : 'server';
       var r = await SI.api('/api/request', { method: 'POST', body: body });
       var d = (r && r.data) || {};
       var listeners = typeof d.listeners === 'number' ? d.listeners : 0;
@@ -347,7 +348,10 @@
       if (!q) { results.innerHTML = empty('输入歌名或歌手开始搜索', '', '♫'); setHTML('#searchMeta', ''); return; }
       results.innerHTML = '<div class="empty"><span class="big">♫</span>正在找…</div>';
       try {
-        var r = await SI.api('/api/search', { params: { q: q } });
+        var params = { q: q };
+        /* 登录状态下服务端可用绑定的网易云 cookie 搜索，前端不碰 cookie */
+        if (SI.isAuthed()) params.withCookie = 'true';
+        var r = await SI.api('/api/search', { params: params });
         var songs = (r.data && r.data.songs) || [];
         SI.rememberCovers(songs);
         setHTML('#searchMeta', songs.length ? songs.length + ' 首' : '');
@@ -1146,6 +1150,41 @@
       } catch (e) { showMsg('#passwordResult', friendly(e), 'error'); }
       busy(btn, false);
     });
+
+    /* 高级：解析策略。搜索不走解析，只有点歌时才按这里的配置选 source */
+    var parseToggle = $('#parseEnabledToggle');
+    if (parseToggle) {
+      parseToggle.checked = !!SI.state.parseEnabled;
+      parseToggle.addEventListener('change', function () {
+        SI.set({ parseEnabled: !!this.checked });
+      });
+    }
+    var parseBase = $('#parseBase');
+    function renderParseDefault() {
+      var hint = $('#parseDefaultHint');
+      if (hint) hint.textContent = '服务器默认：' +
+        (SI.parseDefault.base || '未配置（自动模式）');
+    }
+    renderParseDefault();
+    SI.onScoped('parse-config', renderParseDefault);
+    if (parseBase) {
+      parseBase.value = SI.state.parseBase || '';
+      parseBase.addEventListener('input', SI.debounce(function () {
+        SI.set({ parseBase: parseBase.value.trim() });
+      }, 500));
+    }
+    var btnResetParse = $('#btnResetParseBase');
+    if (btnResetParse) btnResetParse.addEventListener('click', function () {
+      var v = SI.parseDefault.base || '';
+      if (parseBase) parseBase.value = v;
+      SI.set({ parseBase: v });
+      SI.toast(v ? '已恢复服务器默认解析地址' : '服务器未配置默认地址，已留空', 'ok');
+    });
+    var parseMode = $('#parseMode');
+    if (parseMode) {
+      parseMode.value = SI.state.parseMode || 'auto';
+      parseMode.addEventListener('change', function () { SI.set({ parseMode: this.value }); });
+    }
 
     refreshConn();
     /* 在不在服里是会变的：进服 / 退服后这里要跟着变，不用手动刷新 */

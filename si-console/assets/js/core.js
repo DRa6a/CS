@@ -89,6 +89,8 @@
   var SYNC_KEYS = ['theme', 'fontScale', 'feedFilter', 'chatPageSize', 'localCache',
     'parseEnabled', 'parseBase', 'parseMode'];
   var suppressSync = false;
+  /* /api/me.server.parse 的服务器默认值（不随设置同步上传） */
+  SI.parseDefault = { enabled: false, base: '', mode: 'auto', proxyBase: '' };
 
   SI.save = function () {
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
@@ -251,6 +253,7 @@
     var rd = result.data || {};
     if (rd.server && rd.server.startedAt) SI.noteStartedAt(rd.server.startedAt);
     else if (rd.startedAt) SI.noteStartedAt(rd.startedAt);
+    if (rd.server && rd.server.parse) SI.noteParseConfig(rd.server.parse);
 
     requestLog.unshift({
       at: Date.now(), method: method, url: url, status: result.status,
@@ -561,6 +564,23 @@
       SI.emit('settings-pulled', patch);
     } catch (e) {}
   };
+  /* 服务器解析配置：作为网页「恢复默认」的值；本机没填过时自动带入 */
+  SI.noteParseConfig = function (p) {
+    if (!p) return;
+    SI.parseDefault = {
+      enabled: !!p.enabled,
+      base: String(p.base || ''),
+      mode: String(p.mode || 'auto'),
+      proxyBase: String(p.proxyBase || '')
+    };
+    if (!state.parseBase && SI.parseDefault.base) {
+      suppressSync = true;
+      state.parseBase = SI.parseDefault.base;
+      SI.save();
+      suppressSync = false;
+    }
+    SI.emit('parse-config', SI.parseDefault);
+  };
 
   SI.sleep = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   SI.param = function (name) { return new URLSearchParams(location.search).get(name); };
@@ -714,7 +734,11 @@
     { group: '网易云',      method: 'POST', path: '/api/netease/cookie',    desc: '用 MUSIC_U 绑定', params: [], body: { musicU: '' }, auth: true },
     { group: '网易云',      method: 'POST', path: '/api/netease/logout',    desc: '解除绑定', params: [], auth: true },
     { group: '玩家 / 音乐', method: 'GET',  path: '/api/players',           desc: '在线玩家（带 ETag）', params: [], auth: true },
-    { group: '玩家 / 音乐', method: 'GET',  path: '/api/search',            desc: '搜索网易云', params: [{ k: 'q', v: '周杰伦' }], auth: true },
+    { group: '玩家 / 音乐', method: 'GET',  path: '/api/webplayers',        desc: '网页在线玩家', params: [], auth: true },
+    { group: '玩家 / 音乐', method: 'GET',  path: '/api/playing',           desc: '各客户端正在播放的歌曲', params: [], auth: true },
+    { group: '玩家 / 音乐', method: 'GET',  path: '/api/search',            desc: '搜索网易云（已绑定 cookie 时可带 withCookie）', params: [{ k: 'q', v: '周杰伦' }, { k: 'withCookie', v: 'true' }], auth: true },
+    { group: '玩家 / 音乐', method: 'GET',  path: '/api/settings',          desc: '读取跨设备同步的设置', params: [], auth: true },
+    { group: '玩家 / 音乐', method: 'POST', path: '/api/settings',          desc: '整体替换同步设置', params: [], body: { theme: 'light', fontScale: 1, feedFilter: 'all', chatPageSize: 20, localCache: true, parseEnabled: false, parseBase: '', parseMode: 'auto' }, auth: true },
     { group: '玩家 / 音乐', method: 'GET',  path: '/api/playlists',         desc: '搜索歌单', params: [{ k: 'q', v: '华语' }, { k: 'limit', v: '20' }], auth: true },
     { group: '玩家 / 音乐', method: 'GET',  path: '/api/playlist',          desc: '歌单详情', params: [{ k: 'id', v: '3778678' }, { k: 'limit', v: '100' }], auth: true },
     { group: '玩家 / 音乐', method: 'GET',  path: '/api/liked',             desc: '我喜欢的音乐（需绑定）', params: [{ k: 'limit', v: '100' }, { k: 'offset', v: '0' }], auth: true },

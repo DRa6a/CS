@@ -115,6 +115,30 @@
           <div id="passwordResult"></div>
         </div>
       </details>
+
+      <details class="accordion" id="advancedAccordion">
+        <summary>高级 · 解析策略</summary>
+        <div class="accordion-body">
+          <p class="card-sub" style="margin:16px 0 12px">解析默认关闭。开启后只有点歌会走适配服务，搜索始终直接用网易云。</p>
+          <label class="toggle block"><input type="checkbox" id="parseEnabledToggle"><span class="track"></span><span>开启歌曲解析</span></label>
+          <div class="field" style="margin-top:16px">
+            <label for="parseBase">解析服务地址</label>
+            <div class="row" style="gap:8px">
+              <input class="input mono" id="parseBase" placeholder="留空则使用自动模式" autocomplete="off">
+              <button class="btn btn-sm btn-ghost" id="btnResetParseBase">恢复默认</button>
+            </div>
+            <p class="card-sub" style="margin-top:6px" id="parseDefaultHint">服务器默认：读取中…</p>
+          </div>
+          <div class="field" style="margin-top:16px">
+            <label for="parseMode">解析模式</label>
+            <select class="select" id="parseMode">
+              <option value="auto">自动</option>
+              <option value="external">适配服务优先</option>
+              <option value="server">服务器默认</option>
+            </select>
+          </div>
+        </div>
+      </details>
     </div>
 
     <div class="stack">
