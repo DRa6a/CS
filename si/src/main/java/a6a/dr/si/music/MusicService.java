@@ -17,6 +17,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -133,6 +134,7 @@ public final class MusicService {
 				if (response.status != 200) throw new IOException("HTTP " + response.status);
 				List<Song> songs = parseSongs(new String(response.body, StandardCharsets.UTF_8));
 				if (songs != null) {
+					songs = fillCovers(songs, musicU);
 					searchCache.put(cacheKey, songs);
 					return songs;
 				}
@@ -141,6 +143,41 @@ public final class MusicService {
 			}
 		}
 		throw last != null ? last : new IOException("网易云没有返回可解析的数据");
+	}
+
+	/**
+	 * 搜索结果里的 album 只有 {@code picId}，没有 {@code picUrl}，
+	 * 直接用它拼封面链接要网易那套加密算法；补一次 song/detail 拿现成地址最省事。
+	 */
+	private List<Song> fillCovers(List<Song> songs, String musicU) {
+		boolean missing = false;
+		for (Song song : songs) {
+			if (song.cover() == null || song.cover().isBlank()) {
+				missing = true;
+				break;
+			}
+		}
+		if (!missing) return songs;
+		try {
+			List<Long> ids = new ArrayList<>(songs.size());
+			for (Song song : songs) ids.add(song.id());
+			Map<Long, Song> byId = new HashMap<>();
+			for (Song song : songsByIds(ids, musicU)) byId.put(song.id(), song);
+			List<Song> merged = new ArrayList<>(songs.size());
+			for (Song song : songs) {
+				Song detail = byId.get(song.id());
+				if (detail == null || detail.cover() == null || detail.cover().isBlank()) {
+					merged.add(song);
+				} else {
+					merged.add(new Song(song.id(), song.name(), song.artist(), song.album(),
+							song.durationMs(), detail.cover(), song.fee()));
+				}
+			}
+			return merged;
+		} catch (IOException e) {
+			Si.LOGGER.debug("补封面失败: {}", e.toString());
+			return songs;
+		}
 	}
 
 	private List<Song> parseSongs(String body) {
