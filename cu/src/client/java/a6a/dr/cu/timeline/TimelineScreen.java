@@ -40,7 +40,6 @@ public final class TimelineScreen extends Screen {
 	private static final int X_SIZE = 12;
 	private static final int EDGE = 18;
 	private static final int SCROLL_STEP = 60;
-	private static final int HISTORY_ROW = 16;
 
 	/* 原版风格配色：半透明黑底 + 浅灰边框 + 白/灰文字。
 	   进度条用原版绿，当前播放靠左侧竖条区分，不再用自定义青色。 */
@@ -62,14 +61,15 @@ public final class TimelineScreen extends Screen {
 	private final Screen parent;
 	private List<Track> tracks = List.of();
 	private List<PlayHistory.Entry> history = List.of();
-	/** 每帧都要画的文案/历史行，变化时才重建，避免 60fps 反复分配 Component */
-	private List<Component> historyLines = List.of();
 	private final String txtPlaying = tr("cu.timeline.playing");
 	private final String txtQueued = tr("cu.timeline.queued");
 	private final String txtBy = tr("cu.timeline.by");
 	private final String txtDone = tr("cu.timeline.done");
 	private long lastRevision = -1L;
 	private long lastHistoryRevision = -1L;
+	/** 历史区现在是横向卡片流，滚动按像素算 */
+	private int maxHistoryScroll;
+	private int hoveredHistory = -1;
 
 	private Button closeButton;
 
@@ -158,9 +158,6 @@ public final class TimelineScreen extends Screen {
 		this.tracks = engine.tracks();
 		this.history = PlayHistory.snapshot();
 		this.lastRevision = engine.revision();
-		if (this.lastHistoryRevision != PlayHistory.revision()) {
-			this.historyLines = this.history.stream().map(this::historyLine).toList();
-		}
 		this.lastHistoryRevision = PlayHistory.revision();
 		layout();
 		clampScroll();
@@ -220,9 +217,9 @@ public final class TimelineScreen extends Screen {
 			return true;
 		}
 
-		int row = historyIndexAt(y);
-		if (row >= 0 && x >= stripLeft && x <= stripRight) {
-			PlayHistory.Entry entry = history.get(row);
+		int index = historyCardIndexAt(x, y);
+		if (index >= 0) {
+			PlayHistory.Entry entry = history.get(index);
 			if (doubleClick) {
 				copyLink(entry);
 				return true;
@@ -268,9 +265,8 @@ public final class TimelineScreen extends Screen {
 			scroll = clampScroll(scroll + delta);
 			return true;
 		}
-		if (mouseY >= historyTop && mouseY <= historyBottom) {
-			historyScroll = Math.max(0, historyScroll - (int) Math.round(amount * 2));
-			historyScroll = Math.min(historyScroll, Math.max(0, history.size() - visibleHistoryRows()));
+		if (mouseY >= historyTop && mouseY <= historyTop + CARD_H) {
+			historyScroll = clampHistoryScroll(historyScroll + delta);
 			return true;
 		}
 		return super.mouseScrolled(mouseX, mouseY, scrollX, scrollY);
@@ -315,6 +311,8 @@ public final class TimelineScreen extends Screen {
 		hovered = cardIndexAt(mouseX);
 		hoveredX = hovered >= 0 && inX(mouseX, mouseY, hovered) ? hovered : -1;
 
+		/* 原版菜单都是先把游戏画面压暗再放控件，否则半透明面板会跟世界糊在一起 */
+		graphics.fill(0, 0, this.width, this.height, 0x99101010);
 		graphics.fill(EDGE, 8, this.width - EDGE, this.height - 40, PANEL_BG);
 		graphics.outline(EDGE, 8, this.width - EDGE, this.height - 40, PANEL_EDGE);
 
@@ -335,17 +333,18 @@ public final class TimelineScreen extends Screen {
 					this.width / 2, cardY + CARD_H / 2 - 4, DIM);
 		}
 
-		// 历史区
+		// 历史区：和上面的队列同一套卡片，只是状态显示「已播完」
 		graphics.text(this.font, Component.translatable("cu.timeline.history"), stripLeft, historyTop - 13, GRAY);
-		graphics.enableScissor(stripLeft, historyTop, stripRight, historyBottom);
+		graphics.enableScissor(stripLeft, historyTop, stripRight, historyTop + CARD_H);
+		hoveredHistory = historyCardIndexAt(mouseX, mouseY);
 		if (history.isEmpty()) {
 			graphics.text(this.font, Component.translatable("cu.timeline.history.empty"),
 					stripLeft + 2, historyTop + 2, DIM);
 		}
-		int rows = visibleHistoryRows();
-		for (int i = 0; i < rows && historyScroll + i < history.size(); i++) {
-			int index = historyScroll + i;
-			drawHistoryRow(graphics, index, history.get(index), stripLeft, historyTop + i * HISTORY_ROW);
+		for (int i = 0; i < history.size(); i++) {
+			int x = historyCardX(i);
+			if (x + CARD_W < stripLeft - STEP || x > stripRight + STEP) continue;
+			drawHistoryCard(graphics, i, x, historyTop, history.get(i));
 		}
 		graphics.disableScissor();
 	}
@@ -395,32 +394,21 @@ public final class TimelineScreen extends Screen {
 		graphics.centeredText(this.font, "×", bx + X_SIZE / 2, by + (X_SIZE - this.font.lineHeight) / 2, WHITE);
 	}
 
-	private void drawHistoryRow(GuiGraphicsExtractor graphics, int index, PlayHistory.Entry entry, int x, int y) {
+	/** 历史卡片：和队列同款（同样的尺寸/排版），只是没有 × 按钮、状态写「已播完」 */
+	private void drawHistoryCard(GuiGraphicsExtractor graphics, int index, int x, int y, PlayHistory.Entry entry) {
 		String key = "h:" + entry.requestId();
-		/* 历史是「已经放过的流水」，用隔行浅底 + 更暗的文字，和上面的队列卡片区分开 */
-		if ((index & 1) == 1) {
-			graphics.fill(x - 2, y - 1, stripRight, y + HISTORY_ROW - 1, ROW_ALT);
-		}
-		if (selected.contains(key)) {
-			graphics.fill(x - 2, y - 1, stripRight, y + HISTORY_ROW - 1, SELECTED);
-		}
-		Component line = index < historyLines.size() ? historyLines.get(index) : historyLine(entry);
-		graphics.text(this.font, ellipsize(line.getString(), stripRight - x - 4), x + 2, y + 2,
-				selected.contains(key) ? WHITE : GRAY);
-	}
+		boolean marked = selected.contains(key);
+		boolean hover = hoveredHistory == index;
+		int bg = marked ? SELECTED : hover ? CARD_HOVER : CARD_BG;
+		graphics.fill(x, y, x + CARD_W, y + CARD_H, bg);
+		graphics.outline(x, y, x + CARD_W, y + CARD_H, marked ? BAR_FG : PANEL_EDGE);
 
-	private Component historyLine(PlayHistory.Entry entry) {
-		return Component.literal(formatClock(entry.playedAt())).withStyle(ChatFormatting.GRAY)
-				.append(Component.literal("  " + nullToDash(entry.title())).withStyle(ChatFormatting.WHITE))
-				.append(Component.literal(" — " + nullToDash(entry.artist())).withStyle(ChatFormatting.GRAY))
-				.append(Component.literal("  · " + txtBy + " " + nullToDash(entry.requester()))
-						.withStyle(ChatFormatting.DARK_GRAY))
-				.append(Component.literal("  · " + statusLabel(entry.status()))
-						.withStyle(ChatFormatting.AQUA));
-	}
-
-	private String statusLabel(String status) {
-		return "done".equals(status) ? txtDone : txtPlaying;
+		graphics.text(this.font, ellipsize(formatClock(entry.playedAt()) + " · " + txtDone,
+				CARD_W - 16), x + 8, y + 6, GRAY);
+		graphics.text(this.font, ellipsize(nullToDash(entry.title()), CARD_W - 16), x + 8, y + 20, WHITE);
+		graphics.text(this.font, ellipsize(nullToDash(entry.artist()), CARD_W - 16), x + 8, y + 33, GRAY);
+		graphics.text(this.font, ellipsize(txtBy + " " + nullToDash(entry.requester()),
+				CARD_W - 16), x + 8, y + 46, GRAY);
 	}
 
 	private static String tr(String key) {
@@ -458,16 +446,16 @@ public final class TimelineScreen extends Screen {
 		this.cardY = 34;
 		this.stripBottom = cardY + CARD_H + 6;
 		this.historyTop = stripBottom + 26;
-		this.historyBottom = Math.max(historyTop + HISTORY_ROW, this.height - 56);
+		this.historyBottom = historyTop + CARD_H;
 
 		int stripWidth = stripRight - stripLeft;
 		int content = tracks.isEmpty() ? 0 : PAD * 2 + tracks.size() * STEP - GAP;
 		this.baseX = stripLeft + Math.max(PAD, (stripWidth - content) / 2);
 		this.maxScroll = Math.max(0, content - stripWidth + PAD * 2);
-	}
 
-	private int visibleHistoryRows() {
-		return Math.max(1, (historyBottom - historyTop) / HISTORY_ROW);
+		int histContent = history.isEmpty() ? 0 : PAD * 2 + history.size() * STEP - GAP;
+		this.maxHistoryScroll = Math.max(0, histContent - stripWidth);
+		this.historyScroll = clampHistoryScroll(historyScroll);
 	}
 
 	private int cardX(int index) {
@@ -491,10 +479,22 @@ public final class TimelineScreen extends Screen {
 		return -1;
 	}
 
-	private int historyIndexAt(double mouseY) {
-		if (mouseY < historyTop || mouseY > historyBottom) return -1;
-		int row = (int) ((mouseY - historyTop) / HISTORY_ROW) + historyScroll;
-		return row >= 0 && row < history.size() ? row : -1;
+	private int clampHistoryScroll(int value) {
+		return Math.max(0, Math.min(maxHistoryScroll, value));
+	}
+
+	private int historyCardX(int index) {
+		return stripLeft + PAD + index * STEP - historyScroll;
+	}
+
+	private int historyCardIndexAt(double mouseX, double mouseY) {
+		if (mouseY < historyTop || mouseY > historyTop + CARD_H) return -1;
+		if (mouseX < stripLeft || mouseX > stripRight) return -1;
+		for (int i = 0; i < history.size(); i++) {
+			int x = historyCardX(i);
+			if (mouseX >= x && mouseX <= x + CARD_W) return i;
+		}
+		return -1;
 	}
 
 	private boolean inX(double mouseX, double mouseY, int index) {

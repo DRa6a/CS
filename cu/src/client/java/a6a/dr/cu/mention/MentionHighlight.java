@@ -125,18 +125,22 @@ public final class MentionHighlight {
 		return created;
 	}
 
-	/** 把行内的「@本机玩家」换成高亮色；没有 @ 自己就原样返回 */
-	public static FormattedCharSequence highlight(FormattedCharSequence seq) {
+	/**
+	 * 把行内的 {@code @名字} 渲染成「头像 + 名字」。
+	 *
+	 * <p>头像<b>始终</b>显示（不随高亮窗口消失），{@code colorize} 只决定要不要把
+	 * 「@本机玩家」染成高亮色——以前整段逻辑都挂在 6 秒窗口上，
+	 * 所以头像会「一会有一会没有」。</p>
+	 */
+	public static FormattedCharSequence highlight(FormattedCharSequence seq, boolean colorize) {
 		if (seq == null) return null;
-		CuConfig cfg = CuClient.config;
-		if (cfg == null) return seq;
-		String self = selfName();
-		if (self == null) return seq;
-
 		StringBuilder text = plain(seq);
 		if (text.indexOf("@") < 0) return seq;
 
-		List<int[]> ranges = mentionRanges(text, self);
+		CuConfig cfg = CuClient.config;
+		String self = selfName();
+		List<int[]> ranges = (colorize && cfg != null && self != null)
+				? mentionRanges(text, self) : List.of();
 		Map<Integer, String> heads = atNames(text);
 		if (ranges.isEmpty() && heads.isEmpty()) return seq;
 
@@ -169,8 +173,11 @@ public final class MentionHighlight {
 		}
 		if (!any && heads.isEmpty()) return seq;
 
-		int base = colorOf(cfg.mentionHighlightColor);
-		int color = cfg.mentionBlink ? pulse(base) : base;
+		int color = 0xFFFFFF;
+		if (colorize && cfg != null) {
+			int base = colorOf(cfg.mentionHighlightColor);
+			color = cfg.mentionBlink ? pulse(base) : base;
+		}
 
 		List<FormattedCharSequence> parts = new ArrayList<>();
 		int start = 0;
@@ -189,7 +196,7 @@ public final class MentionHighlight {
 				StringBuilder part = new StringBuilder(i - from);
 				for (int k = from; k < i; k++) part.appendCodePoint(codepoints.get(k));
 				Style style = styles.get(from);
-				if (marked[from]) style = style.withColor(color);
+				if (colorize && marked[from]) style = style.withColor(color);
 				parts.add(FormattedCharSequence.forward(part.toString(), style));
 			}
 			start = i;

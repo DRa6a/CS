@@ -68,38 +68,33 @@ public abstract class PlayerTabOverlayMixin {
 		int headerLines = header == null ? 0 : font.split(header, screenWidth - 50).size();
 		int listY = 10 + headerLines * 9;
 		int rowHeight = 9;
-		int y = listY + rowsPerColumn * rowHeight + 3;
+		/* 紧贴原版列表底部，中间不留缝，看起来是一整个列表 */
+		int y = listY + rowsPerColumn * rowHeight;
 
-		/* 行结构和原版一致：8×8 头像 + 1px 间隔 + 名字，行高 9 */
+		/* 行结构和原版一致：8×8 头像 + 1px 间隔 + 白名字，右侧灰色来源标注 */
 		int faceSize = 8;
 		int textOffset = faceSize + 1;
+		int tagWidth = font.width(TAG);
 		int width = listWidth;
 		for (String name : webNames) {
-			width = Math.max(width, textOffset + font.width(label(name)) + 4);
+			width = Math.max(width, textOffset + font.width(name) + 4 + tagWidth + 4);
 		}
 		int x = screenWidth / 2 - width / 2;
 
-		graphics.fill(x - 1, y - 1, x + width + 1, y + webNames.size() * rowHeight + 1, 0x99000000);
+		graphics.fill(x - 1, y, x + width + 1, y + webNames.size() * rowHeight + 1, 0x99000000);
 		var skin = DefaultPlayerSkin.getDefaultSkin();
 		for (int i = 0; i < webNames.size(); i++) {
 			int rowY = y + i * rowHeight;
 			/* 网页玩家没有皮肤，用原版默认皮肤头，至少和上面几行的排版对齐 */
 			PlayerFaceExtractor.extractRenderState(graphics, skin, x + 1, rowY, faceSize);
-			graphics.text(font, label(webNames.get(i)), x + textOffset + 1, rowY, 0xFFFFFFFF);
+			String name = webNames.get(i);
+			graphics.text(font, name, x + textOffset + 1, rowY, 0xFFFFFFFF);
+			graphics.text(font, TAG, x + width - tagWidth - 2, rowY, 0xFF909090);
 		}
 	}
 
-	/** 每帧都会画，名字没变就复用同一个 Component，别每帧重新拼 */
-	private static final java.util.Map<String, Component> LABELS = new java.util.concurrent.ConcurrentHashMap<>();
-
-	private static Component label(String name) {
-		Component cached = LABELS.get(name);
-		if (cached != null) return cached;
-		Component created = Component.literal(name)
-				.append(Component.literal(" 网页在线").withStyle(ChatFormatting.GRAY));
-		if (LABELS.size() < 128) LABELS.put(name, created);
-		return created;
-	}
+	/** 右侧的来源标注，和原版右侧 ping 图标位置对应 */
+	private static final String TAG = "网页";
 
 	private static long cacheKey = Long.MIN_VALUE;
 	private static List<String> cache = List.of();

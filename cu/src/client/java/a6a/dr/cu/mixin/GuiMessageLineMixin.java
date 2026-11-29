@@ -23,8 +23,10 @@ public abstract class GuiMessageLineMixin {
 	private void cu$highlightMention(CallbackInfoReturnable<FormattedCharSequence> cir) {
 		FormattedCharSequence original = cir.getReturnValue();
 		if (original == null) return;
-		if (!MentionHighlight.shouldHighlight((GuiMessage.Line) (Object) this)) return;
-		FormattedCharSequence styled = MentionHighlight.highlight(original);
+		/* 头像要常驻，只有「染成高亮色」这件事受 6 秒窗口控制；
+		   以前整段都挂在 shouldHighlight 上，所以头像会一会有一会没有。 */
+		boolean colorize = MentionHighlight.shouldHighlight((GuiMessage.Line) (Object) this);
+		FormattedCharSequence styled = MentionHighlight.highlight(original, colorize);
 		if (styled != null && styled != original) {
 			cir.setReturnValue(styled);
 		}
