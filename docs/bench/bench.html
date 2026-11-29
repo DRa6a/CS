@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<!--
+  性能回归基准页（配合 measure.js 使用）
+
+  用法（在仓库根目录）：
+    python3 -m http.server 8899 --bind 127.0.0.1
+    浏览器打开  http://127.0.0.1:8899/docs/bench/bench.html
+  或用 measure.js 通过 CDP 自动跑并输出 JSON。
+
+  页面直接用线上 app.css / core.js，DOM 结构与 app.js 的 feedHtml() 保持一致，
+  所以测出的「重建耗时」与真实聊天时间线同口径。
+-->
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<title>Si · 渲染基准</title>
+<link rel="stylesheet" href="../../si/src/main/resources/assets/si/web/assets/css/app.css">
+<style>
+  /* 模拟真实聊天容器（.feed-scroll） */
+  #feedList { max-height: 640px; overflow-y: auto; display: flex; flex-direction: column;
+              gap: 14px; padding: 6px 8px; width: 720px; }
+  body.noblur .bubble { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+  #hint { font: 12px/1.6 monospace; color: #888; margin: 8px; }
+</style>
+</head>
+<body data-page="chat">
+<div id="hint">BENCH.timeRender(n) · BENCH.scrollFrames(cb) · BENCH.noblur(bool)</div>
+<div id="feedList"></div>
+<div id="toast-host"></div>
+<script src="../../si/src/main/resources/assets/si/web/assets/js/core.js"></script>
+<script>
+var NAMES = ['Player69', 'DRa6a', 'Alex_The_Great', 'Steve', 'Notch'];
+
+/* 与 app.js feedHtml() 的 chat 分支结构一致 */
+function chatItemHtml(i) {
+  var name = NAMES[i % 5];
+  var text = '这首歌好听，建议大家都听一下，尤其是副歌部分真的很顶！！！' + i;
+  return '<div class="chat-msg' + (i % 9 === 0 ? ' mine' : '') + '">' +
+    SI.avatar(name, null) +
+    '<div class="body"><div class="who">' + SI.esc(name) + ' · ' + SI.fmtTime(Date.now()) + '</div>' +
+    '<div class="bubble">' + SI.mcText(text) + '</div></div></div>';
+}
+
+function eventItemHtml() {
+  return '<div class="feed-event"><span class="feed-dot ok"></span>' +
+    '<span class="feed-t">' + SI.fmtTime(Date.now()) + '</span>' +
+    '<span class="feed-who">Player69</span>' +
+    '<span class="badge ok">进服</span>' +
+    '<span class="feed-what">加入了服务器</span></div>';
+}
+
+function buildHtml(n) {
+  var out = '';
+  for (var i = 0; i < n; i++) {
+    if (i % 6 === 0) out += '<div class="feed-day">今天</div>';
+    out += (i % 5 === 0) ? eventItemHtml() : chatItemHtml(i);
+  }
+  return out;
+}
+
+/* 三段计时：拼字符串 / 建 DOM / 强制布局 */
+function timeRender(n) {
+  var host = document.getElementById('feedList');
+  var t0 = performance.now();
+  var html = buildHtml(n);
+  var t1 = performance.now();
+  host.innerHTML = html;
+  var h = host.scrollHeight;
+  var t2 = performance.now();
+  return { build: +(t1 - t0).toFixed(1), dom: +(t2 - t1).toFixed(1),
+           total: +(t2 - t0).toFixed(1), height: h };
+}
+
+/* 程序化滚动 90 帧，返回平均 / P95 / 最长帧间隔 */
+function scrollFrames(done) {
+  var host = document.getElementById('feedList');
+  host.scrollTop = 0;
+  var deltas = [], last = performance.now(), i = 0;
+  function step() {
+    var now = performance.now();
+    deltas.push(now - last); last = now;
+    host.scrollTop += 14;
+    if (host.scrollTop + host.clientHeight >= host.scrollHeight - 2) host.scrollTop = 0;
+    if (++i < 90) requestAnimationFrame(step);
+    else {
+      deltas = deltas.slice(5).sort(function (a, b) { return a - b; });
+      done({
+        avg: +(deltas.reduce(function (a, b) { return a + b; }, 0) / deltas.length).toFixed(2),
+        p95: +deltas[Math.floor(deltas.length * 0.95)].toFixed(2),
+        max: +deltas[deltas.length - 1].toFixed(2)
+      });
+    }
+  }
+  requestAnimationFrame(step);
+}
+
+window.BENCH = {
+  timeRender: timeRender,
+  scrollFrames: scrollFrames,
+  noblur: function (on) { document.body.classList.toggle('noblur', !!on); },
+  count: function () { return document.querySelectorAll('#feedList *').length; },
+  /* 去掉 <img>：排除网络/解码噪声，只量结构成本 */
+  plainAvatar: function () {
+    SI.avatar = function (name) {
+      return '<span class="avatar" style="background:linear-gradient(140deg,hsl(320,54%,56%),hsl(2,52%,46%))">' +
+        '<span style="position:absolute;inset:0;display:grid;place-items:center">' +
+        SI.esc(String(name || '?')[0]) + '</span></span>';
+    };
+  }
+};
+</script>
+</body>
+</html>

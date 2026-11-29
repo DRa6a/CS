@@ -224,7 +224,8 @@ public final class WebServer {
 	private static final List<String> BUILTIN_ASSETS = List.of(
 			"index.html", "chat.html", "settings.html", "api.html",
 			"assets/css/app.css", "assets/favicon.svg",
-			"assets/js/core.js", "assets/js/player.js", "assets/js/shell.js", "assets/js/app.js");
+			"assets/js/config.js", "assets/js/core.js", "assets/js/player.js",
+			"assets/js/shell.js", "assets/js/app.js");
 
 	private void loadAssets() {
 		if (!config.serveBuiltinPage) return;

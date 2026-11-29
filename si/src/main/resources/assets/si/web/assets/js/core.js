@@ -6,17 +6,27 @@
   'use strict';
 
   var KEY = 'si_console_state_v2';
+
+  /* 外部托管时的服务器地址（assets/js/config.js 里填）。空字符串表示按页面推导。 */
+  function configuredBaseUrl() {
+    var v = (typeof window !== 'undefined' && window.SI_API_BASE) || '';
+    return String(v).trim().replace(/\/+$/, '');
+  }
+  var CONFIG_BASE = configuredBaseUrl();
+
   /* 页面从哪台机器打开，就默认连哪台机器的 Si 服务（端口 8765）。
-     双击本地文件打开时退回 127.0.0.1。 */
+     双击本地文件打开时退回 127.0.0.1。
+     注意：这里必须跟着页面协议走——https 页面拼出 http:// 既会连错机器，
+     又会被浏览器的混合内容策略拦掉（外部静态托管上就是这个症状）。 */
   function defaultBaseUrl() {
     var host = location.hostname;
-    if (location.protocol.indexOf('http') === 0 && host && host !== 'localhost' && host !== '127.0.0.1') {
-      return 'http://' + host + ':8765';
-    }
-    return 'http://127.0.0.1:8765';
+    var secure = location.protocol === 'https:';
+    var scheme = secure ? 'https://' : 'http://';
+    if (!host || host === 'localhost' || host === '127.0.0.1') return scheme + '127.0.0.1:8765';
+    return scheme + host + ':8765';
   }
   var DEFAULTS = {
-    baseUrl: defaultBaseUrl(),
+    baseUrl: CONFIG_BASE || defaultBaseUrl(),
     token: '',
     username: '',
     user: null,
@@ -50,6 +60,9 @@
       Object.keys(DEFAULTS).forEach(function (k) {
         out[k] = Object.prototype.hasOwnProperty.call(saved, k) ? saved[k] : DEFAULTS[k];
       });
+      /* 部署配置优先：config.js 写了地址就以它为准，避免浏览器里上次留下的
+         旧地址把公开页面指到别的服务器上去 */
+      if (CONFIG_BASE) out.baseUrl = CONFIG_BASE;
       return out;
     } catch (e) { return Object.assign({}, DEFAULTS); }
   }
@@ -591,8 +604,16 @@
   /* 图片只失败一次就不再重试：网易封面 / 外站头像带第三方 Referer 时通常被防盗链拦掉，
      onerror 反复触发 + DOM 重建会让整页一直在重试同一批坏图，这是滚动卡顿的主要来源。 */
   var failedImages = Object.create(null);
+  /* 失败分两档：先换服务端代理再试一次（封面直连被防盗链挡住时走这条），
+     代理也失败才彻底放弃，避免整页反复重试同一批坏图。 */
   SI.imageFailed = function (img) {
     if (!img) return;
+    var proxy = img.getAttribute('data-proxy');
+    if (proxy) {
+      img.removeAttribute('data-proxy');
+      img.src = proxy;
+      return;
+    }
     try { failedImages[img.dataset.origin || img.src] = true; } catch (e) {}
     if (img.parentNode) img.parentNode.removeChild(img);
   };
@@ -619,6 +640,42 @@
   SI.avatarProxy = function (name, size) {
     return SI.apiBase() + '/api/avatar?name=' + encodeURIComponent(name || '?') +
       '&size=' + (size || 96);
+  };
+
+  /* --------------------------------------------------- 封面直连（省服务端带宽）
+     以前所有封面都过 /api/image：服务器要先从网易 CDN 下载，再转发给浏览器，
+     一份图吃掉「一次下行 + 一次上行」。公网部署时这部分是上行带宽的大头。
+     这里改成直连 CDN（<img> 不受 CORS 限制），只在被防盗链/浏览器策略挡掉时
+     才退回同源代理，所以功能不会缺图。 */
+  /* 封面直连的作用范围：
+     - 默认「只有外部部署（config.js 填了 SI_API_BASE）才直连」；
+       模组自带网页仍走原来的同源代理，行为与改动前完全一致 —— 这条路线是
+       当初为了绕开防盗链特意加的，不在这里擅自翻掉。
+     - 想强制开/关，在 config.js 里写 window.SI_DIRECT_COVERS = true / false。 */
+  SI.directCovers = (function () {
+    if (typeof window !== 'undefined' && typeof window.SI_DIRECT_COVERS === 'boolean') {
+      return window.SI_DIRECT_COVERS;
+    }
+    return !!CONFIG_BASE;
+  })();
+
+  /* https 页面上的 http 外站图属于混合内容，会被直接拦掉；先升级成 https 再试 */
+  function toPageScheme(url) {
+    var s = String(url || '');
+    if (location.protocol !== 'https:' || s.indexOf('http://') !== 0) return s;
+    return 'https://' + s.slice(7);
+  }
+
+  /* 封面专用属性：直连地址 + 一份代理地址备用（由 imageFailed 消费） */
+  SI.coverAttrs = function (url) {
+    var real = toPageScheme(url);
+    var direct = !!SI.directCovers && /^https?:\/\//i.test(real);
+    var proxy = direct ? SI.imageProxy(real) : '';
+    var src = direct ? real : SI.imageProxy(real);
+    return ' src="' + SI.esc(src) + '" decoding="async" referrerpolicy="no-referrer"' +
+      (proxy ? ' data-proxy="' + SI.esc(proxy) + '"' : '') +
+      ' data-origin="' + SI.esc(url) + '"' +
+      ' onerror="SI.imageFailed(this)"';
   };
 
   /* 头像缓存版本：点「刷新头像缓存」后换版本号，给 URL 加参数强制重新加载 */
@@ -718,8 +775,8 @@
     var h = SI.hue(name + 'cover'), p = PALETTES[h % PALETTES.length];
     var bg = 'linear-gradient(145deg,' + p[0] + ',' + p[1] + ')';
     var img = real
-      /* 先要缩略图，再走服务端同源代理：外站直连会被防盗链 / 跨站策略挡掉 */
-      ? '<img' + imageAttrs(SI.imageProxy(real), url) + ' alt="' + SI.esc(name) + ' 专辑封面" loading="lazy">'
+      /* 直连 CDN 缩略图；失败自动退回服务端同源代理（见 SI.imageFailed） */
+      ? '<img' + SI.coverAttrs(real) + ' alt="' + SI.esc(name) + ' 专辑封面" loading="lazy">'
       : '<img src="' + SI.esc(svgCover(name)) + '" alt="' + SI.esc(name) + ' 专辑封面" loading="lazy">';
     return '<div class="cover ' + (cls || '') + '" style="background:' + bg + '">' +
       '<span class="cover-fallback">' + SI.esc(SI.initial(name)) + '</span>' + img + '</div>';
