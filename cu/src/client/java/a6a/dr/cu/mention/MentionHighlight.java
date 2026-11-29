@@ -115,8 +115,9 @@ public final class MentionHighlight {
 		if (cached != null) return cached;
 		FormattedCharSequence created;
 		try {
+			/* hat=true：和原版 Tab / 皮肤预览一致，把帽子层（头发、帽子）也画出来 */
 			Component head = Component.object(
-					new PlayerSprite(ResolvableProfile.createUnresolved(name), false));
+					new PlayerSprite(ResolvableProfile.createUnresolved(name), true));
 			created = head.getVisualOrderText();
 		} catch (Exception e) {
 			created = FormattedCharSequence.forward("", Style.EMPTY);
@@ -189,9 +190,13 @@ public final class MentionHighlight {
 					|| (i < codepoints.size() && heads.containsKey(starts[i]));
 			if (!cut) continue;
 			boolean withHead = start < codepoints.size() && heads.containsKey(starts[start]);
-			/* 头像插在 '@' 前面，'@' 本身保留：「头像 @名字」 */
+			/* 头像插在 '@' 前面，'@' 本身保留；中间垫一个空格，
+			   否则头像字形和 '@' 会贴在一起，看起来像 '@' 被啃掉一块 */
 			int from = start;
-			if (withHead) parts.add(headFor(heads.get(starts[start])));
+			if (withHead) {
+				parts.add(headFor(heads.get(starts[start])));
+				parts.add(FormattedCharSequence.forward(" ", styles.get(start)));
+			}
 			if (from < i) {
 				StringBuilder part = new StringBuilder(i - from);
 				for (int k = from; k < i; k++) part.appendCodePoint(codepoints.get(k));
