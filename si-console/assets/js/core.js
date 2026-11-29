@@ -588,6 +588,19 @@
     for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 360;
     return h;
   };
+  /* 图片只失败一次就不再重试：网易封面 / 外站头像带第三方 Referer 时通常被防盗链拦掉，
+     onerror 反复触发 + DOM 重建会让整页一直在重试同一批坏图，这是滚动卡顿的主要来源。 */
+  var failedImages = Object.create(null);
+  SI.imageFailed = function (img) {
+    if (!img) return;
+    try { failedImages[img.src] = true; } catch (e) {}
+    if (img.parentNode) img.parentNode.removeChild(img);
+  };
+  function imageAttrs(url) {
+    return ' src="' + SI.esc(url) + '" decoding="async" referrerpolicy="no-referrer"' +
+      ' onerror="SI.imageFailed(this)"';
+  }
+
   /* 头像缓存版本：点「刷新头像缓存」后换版本号，给 URL 加参数强制重新加载 */
   SI.AVATAR_VERSION_KEY = 'si_avatar_version_v1';
   function avatarUrl(url) {
@@ -600,6 +613,7 @@
   SI.refreshAvatars = function () {
     try { localStorage.removeItem('si_cover_cache_v1'); } catch (e) {}
     coverCache = {};
+    failedImages = Object.create(null);
     try { localStorage.setItem(SI.AVATAR_VERSION_KEY, String(Date.now())); } catch (e) {}
     SI.emit('avatars-refreshed');
   };
@@ -609,8 +623,10 @@
     var h1 = 300 + (h % 56), h2 = (h1 + 42) % 360;
     var bg = 'linear-gradient(140deg, hsl(' + h1 + ',54%,56%), hsl(' + h2 + ',52%,46%))';
     var letter = '<span style="position:absolute;inset:0;display:grid;place-items:center">' + SI.esc(SI.initial(name)) + '</span>';
-    var img = (!url) ? '' :
-      '<img src="' + SI.esc(avatarUrl(url)) + '" alt="' + SI.esc(name) + '" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover" onerror="this.remove()">';
+    var real = url ? avatarUrl(url) : '';
+    var img = (!real || failedImages[real]) ? '' :
+      '<img' + imageAttrs(real) + ' alt="' + SI.esc(name) +
+      '" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">';
     return '<span class="avatar ' + (cls || '') + '" style="background:' + bg + ';position:relative;overflow:hidden">' + letter + img + '</span>';
   };
   /* ------------------------------------------------------ 专辑封面
@@ -665,13 +681,14 @@
     var name = obj ? (obj.name || obj.title || '?') : (source || '?');
     var artist = obj ? (obj.artist || '') : '';
     var url = obj ? (obj.cover || SI.coverFor(name, artist)) : SI.coverFor(name, '');
-    if (!url) url = svgCover(name);
+    var real = (!url || failedImages[url]) ? '' : url;
     var h = SI.hue(name + 'cover'), p = PALETTES[h % PALETTES.length];
     var bg = 'linear-gradient(145deg,' + p[0] + ',' + p[1] + ')';
+    var img = real
+      ? '<img' + imageAttrs(real) + ' alt="' + SI.esc(name) + ' 专辑封面" loading="lazy">'
+      : '<img src="' + SI.esc(svgCover(name)) + '" alt="' + SI.esc(name) + ' 专辑封面" loading="lazy">';
     return '<div class="cover ' + (cls || '') + '" style="background:' + bg + '">' +
-      '<span class="cover-fallback">' + SI.esc(SI.initial(name)) + '</span>' +
-      '<img src="' + SI.esc(url) + '" alt="' + SI.esc(name) + ' 专辑封面" loading="lazy" ' +
-      'onerror="this.remove()"></div>';
+      '<span class="cover-fallback">' + SI.esc(SI.initial(name)) + '</span>' + img + '</div>';
   };
 
   /* ------------------------------------------------------ toast */

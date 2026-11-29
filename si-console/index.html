@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#FBEFF5">
+<meta name="referrer" content="no-referrer">
 <script>
 /* 在样式表之前把主题落到 <html> 上，深色用户刷新时不会先闪一帧浅色 */
 (function () {
@@ -18,7 +19,7 @@
 })();
 </script>
 <title>点歌 · 点歌台</title>
-<link rel="stylesheet" href="assets/css/app.css?v=41">
+<link rel="stylesheet" href="assets/css/app.css?v=42">
 <style>
 /* 脚本下载前就能看到的静态加载层：网络慢时不会白屏 */
 #bootStatic{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#FBEFF5;color:#4A3540;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -43,14 +44,15 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 <header class="app-header" id="appHeader"></header>
 
 <main class="wrap">
-  <div class="page-head">
-    <h1>点歌</h1>
-  </div>
-
   <div class="request-tabs" id="requestTabs">
     <button class="chip active" data-tab="search">搜索音乐</button>
     <button class="chip" data-tab="liked">我喜欢的</button>
     <button class="chip" data-tab="playlist">歌单</button>
+    <button class="chip" data-tab="direct">直链点歌</button>
+    <span class="target-pick">
+      <label class="field-label" for="requestTarget">点歌对象</label>
+      <select class="select select-sm" id="requestTarget"><option value="self">我自己</option></select>
+    </span>
   </div>
 
   <div class="tab-content" data-content="search">
@@ -60,20 +62,12 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
       <input class="input" id="searchInput" placeholder="搜歌名、歌手，或粘贴歌曲号" autocomplete="off">
       <button class="btn btn-primary" id="btnSearch">搜索</button>
     </div>
-    <div class="row wrap" style="margin-top:14px;gap:14px;align-items:flex-end">
-      <div style="min-width:180px;flex:1">
-        <label for="requestTarget" class="field-label">放给谁听</label>
-        <select class="select" id="requestTarget"><option value="self">只放给我自己听</option></select>
-      </div>
-      <div class="small dim" id="searchMeta"></div>
-    </div>
+    <div class="small dim" id="searchMeta" style="margin-top:12px"></div>
     <div class="hint-line" id="requestHint" hidden></div>
   </section>
 
   <section class="section">
-    <div class="section-head">
-      <h2>搜索结果</h2>
-      <span class="spacer"></span>
+    <div class="row" style="justify-content:flex-end;margin-bottom:8px">
       <button class="btn btn-sm btn-ghost" id="clearSearch">清空</button>
     </div>
     <div class="card solid list-scroll" id="searchResults">
@@ -82,24 +76,20 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
   </section>
   </div><!-- /搜索 tab -->
 
-  <section class="section">
-    <details class="accordion">
-      <summary>用直链点歌</summary>
-      <div class="accordion-body">
-        <div class="row wrap" style="gap:10px;margin-top:16px">
-          <input class="input mono" id="rawUrl" placeholder="https://…/song.mp3" style="flex:2;min-width:220px" autocomplete="off">
-          <input class="input" id="rawName" placeholder="歌曲名（可选）" style="flex:1;min-width:140px" autocomplete="off">
-          <button class="btn btn-primary" id="btnRaw">点这首</button>
-        </div>
-      </div>
-    </details>
+  <div class="tab-content hidden" data-content="direct">
+  <section class="card solid">
+    <div class="row wrap" style="gap:10px">
+      <input class="input mono" id="rawUrl" placeholder="https://…/song.mp3" style="flex:2;min-width:220px" autocomplete="off">
+      <input class="input" id="rawName" placeholder="歌曲名（可选）" style="flex:1;min-width:140px" autocomplete="off">
+      <button class="btn btn-primary" id="btnRaw">点这首</button>
+    </div>
+    <div class="hint-line" style="margin-top:14px">把音频直链贴进来即可；对象用上面的「点歌对象」选择。</div>
   </section>
+  </div><!-- /直链 tab -->
 
   <div class="tab-content hidden" data-content="liked">
   <section class="section" id="likedSection">
-    <div class="section-head">
-      <h2>我喜欢的音乐</h2>
-      <span class="spacer"></span>
+    <div class="row" style="justify-content:flex-end">
       <button class="btn btn-sm btn-primary" id="btnLiked">打开我的收藏</button>
     </div>
     <div class="song-grid" id="likedResults">
@@ -115,7 +105,6 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 
   <div class="tab-content hidden" data-content="playlist">
   <section class="section">
-    <div class="section-head"><h2>打开歌单</h2></div>
     <div class="row wrap" style="gap:10px;margin-bottom:16px">
       <input class="input" id="playlistId" placeholder="粘贴歌单链接或歌单号" style="flex:1;min-width:220px" autocomplete="off">
       <button class="btn btn-primary" id="btnOpenPlaylist">打开歌单</button>
@@ -131,9 +120,9 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 <div id="toast-host"></div>
 <div id="modalHost"></div>
 
-<script src="assets/js/core.js?v=41"></script>
-<script src="assets/js/player.js?v=41"></script>
-<script src="assets/js/shell.js?v=41"></script>
-<script src="assets/js/app.js?v=41"></script>
+<script src="assets/js/core.js?v=42"></script>
+<script src="assets/js/player.js?v=42"></script>
+<script src="assets/js/shell.js?v=42"></script>
+<script src="assets/js/app.js?v=42"></script>
 </body>
 </html>

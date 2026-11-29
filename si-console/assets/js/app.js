@@ -287,19 +287,19 @@
     if (!el) return;
     var msg = '', cls = '';
     if (!s || !s.ok) {
-      msg = '还没连上服务器，点歌暂时不可用';
+      msg = '连不上服务器';
       cls = 'warn';
     } else if (s.canHear === 0 && s.online === 0) {
-      msg = '现在服务器里没有人。点歌会在这台设备上播放，进服后才能一起听';
+      msg = '服务器里没有人 · 将在这台设备播放';
       cls = 'warn';
     } else if (s.canHear === 0) {
-      msg = '服务器里有 ' + s.online + ' 人在线，但都没有装 Cu 模组，收不到歌；你点的歌会在这台设备上播放';
+      msg = s.online + ' 人在线，都没装 Cu · 将在这台设备播放';
       cls = 'warn';
     } else if (!s.selfOnline) {
-      msg = '你不在服务器里：点歌会送到游戏里（' + s.canHear + ' 人能听到），同时在这台设备上播放';
+      msg = '你不在服里 · ' + s.canHear + ' 人能听到，同时本机播放';
       cls = '';
     } else {
-      msg = '你在服务器里，' + s.canHear + ' 位玩家能听到';
+      msg = s.canHear + ' 人能听到';
       cls = '';
     }
     el.hidden = false;
@@ -358,8 +358,12 @@
       setHTML('#searchMeta', '');
     });
 
+    /* 输入时每停一下就搜一次，旧请求可能比新的晚回来。
+       用序号丢弃过期结果，避免连续打字时反复重建整页封面造成卡顿。 */
+    var searchSeq = 0;
     async function doSearch(q) {
       q = String(q || '').trim();
+      var seq = ++searchSeq;
       if (!q) { results.innerHTML = empty('输入歌名或歌手开始搜索', '', '♫'); setHTML('#searchMeta', ''); return; }
       results.innerHTML = '<div class="empty"><span class="big">♫</span>正在找…</div>';
       try {
@@ -367,19 +371,24 @@
         /* 登录状态下服务端可用绑定的网易云 cookie 搜索，前端不碰 cookie */
         if (SI.isAuthed()) params.withCookie = 'true';
         var r = await SI.api('/api/search', { params: params });
+        if (seq !== searchSeq) return; /* 用户又改了词，这次结果作废 */
         var songs = (r.data && r.data.songs) || [];
         SI.rememberCovers(songs);
-        setHTML('#searchMeta', songs.length ? songs.length + ' 首' : '');
-        results.innerHTML = songs.length ? songs.map(function (s) { return songRow(s); }).join('')
+        /* 首屏只铺 30 首：一次插入几百行 + 几百张外链封面是滚动卡顿的大头 */
+        var shown = songs.slice(0, 30);
+        setHTML('#searchMeta', songs.length
+          ? songs.length + ' 首' + (songs.length > shown.length ? ' · 显示前 ' + shown.length + ' 首' : '') : '');
+        results.innerHTML = shown.length ? shown.map(function (s) { return songRow(s); }).join('')
           : empty('没找到「' + q + '」', '', '🔍');
       } catch (e) {
+        if (seq !== searchSeq) return;
         results.innerHTML = empty(friendly(e), '', '!');
         setHTML('#searchMeta', '');
       }
     }
     $('#btnSearch').addEventListener('click', function () { doSearch(input.value); });
     input.addEventListener('keydown', function (e) { if (e.key === 'Enter') doSearch(input.value); });
-    input.addEventListener('input', SI.debounce(function () { if (input.value.trim()) doSearch(input.value); }, 480));
+    input.addEventListener('input', SI.debounce(function () { if (input.value.trim()) doSearch(input.value); }, 600));
     var fromUrl = SI.param('q');
     if (fromUrl) { activateRequestTab('search'); input.value = fromUrl; doSearch(fromUrl); }
 
@@ -632,18 +641,13 @@
   }, 900);
 
   function feedItems() {
-    var filter = SI.state.feedFilter || 'all';
     var items = [];
-    if (filter !== 'event') {
-      chatBuf.forEach(function (m) {
-        items.push({ kind: 'chat', key: 'c' + m.id, at: Number(m.at) || 0, msg: m });
-      });
-    }
-    if (filter !== 'chat') {
-      eventBuf.forEach(function (e) {
-        items.push({ kind: 'event', key: 'e' + e.id, at: Number(e.at) || 0, ev: e });
-      });
-    }
+    chatBuf.forEach(function (m) {
+      items.push({ kind: 'chat', key: 'c' + m.id, at: Number(m.at) || 0, msg: m });
+    });
+    eventBuf.forEach(function (e) {
+      items.push({ kind: 'event', key: 'e' + e.id, at: Number(e.at) || 0, ev: e });
+    });
     items.sort(function (a, b) {
       if (a.at !== b.at) return a.at - b.at;
       return a.key < b.key ? -1 : (a.key > b.key ? 1 : 0);
@@ -686,19 +690,19 @@
       if (it.kind === 'chat') {
         var m = it.msg;
         if (m.source === 'song') {
-          /* 点歌是「做了什么」，不是普通聊天：单独一种卡片，带点歌徽章和可点的歌名 */
+          /* 点歌也是「做了什么」：和进服/离服同一行样式，只是徽章和内容不同 */
           var parts = songMessageParts(m);
           var name = parts.url
             ? '<a class="song-link" href="' + esc(parts.url) + '" target="_blank" rel="noopener">' +
               esc(parts.title) + '</a>'
             : esc(parts.title);
-          out += '<div class="feed-song">' +
-            SI.avatar(m.name, m.avatar) +
-            '<div class="body"><div class="who">' + esc(m.name) +
-              ' ' + badge('点歌', 'hot') + ' · ' + esc(SI.fmtTime(m.at)) + '</div>' +
-            '<div class="bubble song-bubble">' + name +
-              (parts.artist ? '<span class="song-artist"> - ' + esc(parts.artist) + '</span>' : '') +
-            '</div></div></div>';
+          out += '<div class="feed-event">' +
+            '<span class="feed-dot ok"></span>' +
+            '<span class="feed-t">' + esc(SI.fmtTime(m.at)) + '</span>' +
+            '<span class="feed-who">' + esc(m.name) + '</span>' +
+            badge('点歌', 'hot') +
+            '<span class="feed-what">' + name +
+              (parts.artist ? ' - ' + esc(parts.artist) : '') + '</span></div>';
         } else {
           out += '<div class="chat-msg' + (m.mine ? ' mine' : '') + '">' +
             SI.avatar(m.name, m.avatar) +
@@ -730,7 +734,7 @@
     var host = $('#feedList');
     if (!host) return;
     var items = feedItems();
-    var sig = (SI.state.feedFilter || 'all') + '|' + items.length + '|' +
+    var sig = items.length + '|' +
       (items.length ? items[0].key + '|' + items[items.length - 1].key : '');
     if (!force && sig === feedSig) return;
     feedSig = sig;
@@ -741,9 +745,7 @@
     if (items.length) {
       host.innerHTML = feedHtml(items);
     } else {
-      var filter = SI.state.feedFilter || 'all';
-      host.innerHTML = empty(filter === 'chat' ? '还没有人说话'
-        : (filter === 'event' ? '还没有动静' : '这里还很安静'), '', '💬');
+      host.innerHTML = empty('这里还很安静', '', '💬');
     }
     host.scrollTop = nearBottom ? host.scrollHeight : host.scrollHeight - fromBottom;
     setHTML('#feedCount', items.length ? items.length + ' 条' : '');
@@ -888,16 +890,6 @@
         input.focus();
       });
     });
-
-    var filter = $('#feedFilter');
-    if (filter) {
-      filter.value = SI.state.feedFilter || 'all';
-      filter.addEventListener('change', function () {
-        SI.set({ feedFilter: this.value });
-        feedSig = '';
-        renderFeed(true);
-      });
-    }
 
     async function send() {
       if (!input) return;

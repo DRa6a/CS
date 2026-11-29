@@ -316,7 +316,7 @@
         '<span>' + SI.esc(SI.state.username || '玩家') + '</span>';
       if (pill && text) {
         pill.className = 'status-pill good';
-        text.textContent = '已连上 · ' + ((d.server && d.server.online) || 0) + ' 人在线';
+        text.textContent = ((d.server && d.server.online) || 0) + ' 人在线';
       }
       SI.emit('connected', d);
     } catch (e) {
@@ -374,27 +374,26 @@
       var h = '';
       /* 「放给我自己」需要我在服里，否则服务端一定拒绝 */
       var selfOff = request && !summary.selfOnline;
-      h += '<option value="self"' + (selfOff ? ' disabled' : '') + '>' +
-        (chat ? '只发给我自己' : (selfOff ? '只放给我自己听（你不在服里）' : '只放给我自己听')) + '</option>';
+      /* 选项只写对象本身：我自己 / 玩家名 / 全服。
+         能不能收到用 disabled 表示，不在文字里堆解释。 */
+      h += '<option value="self"' + (selfOff ? ' disabled' : '') + '>我自己</option>';
 
       players.forEach(function (p) {
         if (p.self) return;
         var mute = request && !p.hasCu;
         h += '<option value="' + SI.esc(p.name) + '"' + (mute ? ' disabled' : '') + '>' +
-          (chat ? '发给 ' : '放给 ') + SI.esc(p.name) +
-          (mute ? '（没装 Cu，收不到）' : '') + '</option>';
+          SI.esc(p.name) + '</option>';
       });
 
       if (summary.allowBroadcast) {
         var deaf = request && summary.canHear === 0;
-        h += '<option value="__all__"' + (deaf ? ' disabled' : '') + '>' +
-          (chat ? '全服都能看见' : (deaf ? '让全服一起听（现在没人能收到）' : '让全服一起听')) + '</option>';
+        h += '<option value="__all__"' + (deaf ? ' disabled' : '') + '>全服</option>';
       }
       select.innerHTML = h;
       pickDefault();
     } catch (e) {
-      select.innerHTML = '<option value="self">' + (chat ? '只发给我自己' : '只放给我自己听') +
-        '</option><option value="__all__">' + (chat ? '全服都能看见' : '让全服一起听') + '</option>';
+      select.innerHTML = '<option value="self">我自己</option>' +
+        '<option value="__all__">全服</option>';
       select.value = chat ? '__all__' : 'self';
     }
     select.onchange = function () {
@@ -678,7 +677,7 @@
     if (!pill || !text || !pill.classList.contains('good')) return;
     var n = (d && d.server && d.server.online) || (d && d.online) ||
       (d && d.players && d.players.length) || 0;
-    text.textContent = '已连上 · ' + n + ' 人在线';
+    text.textContent = n + ' 人在线';
   });
   SI.sideRefreshNow = renderSideNow;
 

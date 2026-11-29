@@ -320,14 +320,24 @@ main.wrap { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; p
 .search-box > svg { position: absolute; left: 17px; top: 18px; width: 18px; height: 18px; color: var(--dim); pointer-events: none; }
 .search-box .btn { position: absolute; right: 7px; top: 7px; height: 40px; }
 
-/* 点歌页互斥 tab：同一容器切换，三块内容不同时展示 */
+/* 点歌页互斥 tab：同一容器切换，四块内容不同时展示；点歌对象也收在这一行 */
 .request-tabs {
-  display: flex; gap: 8px; margin-bottom: 20px; padding: 5px;
+  display: flex; align-items: center; gap: 8px; margin-bottom: 20px; padding: 5px;
   border-radius: 999px; background: var(--surface);
-  border: 1px solid var(--line); width: fit-content; max-width: 100%;
+  border: 1px solid var(--line); width: 100%; max-width: 100%;
   overflow-x: auto; box-shadow: var(--glass-hi);
 }
-.request-tabs .chip { border-color: transparent; background: transparent; }
+.request-tabs .chip { flex: none; border-color: transparent; background: transparent; }
+.request-tabs .target-pick {
+  display: flex; align-items: center; gap: 8px; margin-left: auto;
+  flex: none; white-space: nowrap; padding-right: 6px;
+}
+.request-tabs .target-pick .field-label { margin: 0; font-size: 12px; }
+.request-tabs .target-pick .select { max-width: 170px; }
+@media (max-width: 700px) {
+  .request-tabs .target-pick .field-label { display: none; }
+  .request-tabs .target-pick .select { max-width: 130px; }
+}
 .tab-content > .section:first-child { margin-top: 0; }
 
 /* 点歌面板下方的常驻说明：解释「点了之后声音会去哪」 */

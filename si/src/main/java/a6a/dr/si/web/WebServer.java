@@ -1287,7 +1287,11 @@ public final class WebServer {
 			item.addProperty("uuid", client.uuid() == null ? "" : client.uuid().toString());
 			// 侧栏悬停头像要名字：优先在线表，掉线后仍能显示历史名字
 			OnlineRegistry.Info info = OnlineRegistry.get(client.uuid());
-			item.addProperty("name", info == null ? "" : info.name());
+			String playerName = info == null ? "" : info.name();
+			item.addProperty("name", playerName);
+			// 头像地址跟 /api/me、/api/chat 走同一个模板，否则前端只能画字母占位
+			item.addProperty("avatar", playerName.isEmpty()
+					? "" : avatarFor(playerName, SiCore.accounts().get(playerName)));
 			item.addProperty("requestId", client.requestId());
 			item.addProperty("title", client.title());
 			item.addProperty("artist", client.artist());
