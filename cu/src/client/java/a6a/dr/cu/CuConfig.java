@@ -103,7 +103,7 @@ public final class CuConfig {
 	/** 被 @ 时是否播放提示音 */
 	public boolean mentionSound = true;
 	/** 提示音音量 0 ~ 1 */
-	public float mentionSoundVolume = 0.7f;
+	public float mentionSoundVolume = 1.0f;
 	/**
 	 * 提示音的声音 id。默认 {@code cu:mention}，走模组自己的声音事件，
 	 * 资源包覆盖 {@code assets/cu/sounds.json} 就能换掉；也可以填别的已注册声音 id。

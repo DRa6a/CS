@@ -22,6 +22,14 @@ configurations {
 loom {
 	splitEnvironmentSourceSets()
 
+	// 开发环境默认是 Player### 假账号，@ 判定、Tab 列表、头像全对不上；
+	// 固定用 DRa6a 登入，和网页/服务器上的账号保持一致。
+	runs {
+		client {
+			programArgs "--username", "DRa6a"
+		}
+	}
+
 	mods {
 		"cu" {
 			sourceSet sourceSets.main

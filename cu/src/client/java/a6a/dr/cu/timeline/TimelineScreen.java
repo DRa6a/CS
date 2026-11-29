@@ -42,15 +42,17 @@ public final class TimelineScreen extends Screen {
 	private static final int SCROLL_STEP = 60;
 	private static final int HISTORY_ROW = 16;
 
-	/* 原版风格配色：半透明黑底 + 浅灰边框 + 白/灰文字 */
+	/* 原版风格配色：半透明黑底 + 浅灰边框 + 白/灰文字。
+	   进度条用原版绿，当前播放靠左侧竖条区分，不再用自定义青色。 */
 	private static final int PANEL_BG = 0x99000000;
 	private static final int PANEL_EDGE = 0xFF8B8B8B;
-	private static final int CARD_BG = 0xAA202020;
-	private static final int CARD_HOVER = 0xAA303030;
-	private static final int CARD_CURRENT = 0xAA2A3A44;
+	private static final int CARD_BG = 0xAA101010;
+	private static final int CARD_HOVER = 0xAA202020;
+	private static final int CARD_CURRENT = 0xAA16210F;
 	private static final int SELECTED = 0x995B8DB8;
+	private static final int ROW_ALT = 0x22000000;
 	private static final int BAR_BG = 0xFF303030;
-	private static final int BAR_FG = 0xFF6DB7C4;
+	private static final int BAR_FG = 0xFF55FF55;
 	private static final int WHITE = 0xFFFFFFFF;
 	private static final int GRAY = 0xFFB0B0B0;
 	private static final int DIM = 0xFF808080;
@@ -356,6 +358,8 @@ public final class TimelineScreen extends Screen {
 		int bg = marked ? SELECTED : current ? CARD_CURRENT : hover ? CARD_HOVER : CARD_BG;
 		graphics.fill(x, y, x + CARD_W, y + CARD_H, bg);
 		graphics.outline(x, y, x + CARD_W, y + CARD_H, marked ? BAR_FG : PANEL_EDGE);
+		/* 正在播放的卡片左侧一条原版绿竖条：和「排队中」一眼区分开 */
+		if (current) graphics.fill(x, y, x + 2, y + CARD_H, BAR_FG);
 
 		String status = current
 				? txtPlaying
@@ -393,6 +397,10 @@ public final class TimelineScreen extends Screen {
 
 	private void drawHistoryRow(GuiGraphicsExtractor graphics, int index, PlayHistory.Entry entry, int x, int y) {
 		String key = "h:" + entry.requestId();
+		/* 历史是「已经放过的流水」，用隔行浅底 + 更暗的文字，和上面的队列卡片区分开 */
+		if ((index & 1) == 1) {
+			graphics.fill(x - 2, y - 1, stripRight, y + HISTORY_ROW - 1, ROW_ALT);
+		}
 		if (selected.contains(key)) {
 			graphics.fill(x - 2, y - 1, stripRight, y + HISTORY_ROW - 1, SELECTED);
 		}

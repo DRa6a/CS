@@ -5,6 +5,7 @@ import a6a.dr.cu.audio.AudioEngine;
 import a6a.dr.cu.hud.LyricHud;
 import a6a.dr.cu.input.CuKeys;
 import a6a.dr.cu.lyric.LyricService;
+import a6a.dr.cu.mention.MentionHighlight;
 import a6a.dr.cu.mention.MentionState;
 import a6a.dr.cu.mention.WebOnlineRegistry;
 import a6a.dr.cu.net.Packets;
@@ -14,6 +15,7 @@ import a6a.dr.cu.timeline.PlayHistory;
 import a6a.dr.cu.timeline.TimelineScreen;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -31,6 +33,14 @@ public class CuClient implements ClientModInitializer {
 	public void onInitializeClient() {
 		CuSounds.register();
 		config = CuConfig.load();
+
+		/* 被 @ 时响一声。走 Fabric 的消息事件而不是注入 addMessage：
+		   玩家聊天（CHAT）和系统消息（GAME，网页转发走这条）都能覆盖，
+		   而且回调就在客户端线程上，可以直接调声音。 */
+		ClientReceiveMessageEvents.CHAT.register((message, signed, sender, params, at) ->
+				MentionHighlight.onChatMessage(message));
+		ClientReceiveMessageEvents.GAME.register((message, overlay) ->
+				MentionHighlight.onChatMessage(message));
 		PlayHistory.load();
 		AudioEngine.get().init(config);
 

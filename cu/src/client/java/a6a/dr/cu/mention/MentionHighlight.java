@@ -5,7 +5,6 @@ import a6a.dr.cu.CuConfig;
 import a6a.dr.cu.sound.CuSounds;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
-import net.minecraft.client.resources.sounds.SimpleSoundInstance;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.util.FormattedCharSink;
@@ -66,9 +65,9 @@ public final class MentionHighlight {
 		if (text.startsWith("<" + self + ">")) return;
 		if (!containsMention(text, self)) return;
 		try {
-			Minecraft.getInstance().getSoundManager()
-					.play(SimpleSoundInstance.forUI(CuSounds.resolve(cfg.mentionSoundId), cfg.mentionSoundVolume));
-		} catch (Exception ignored) {
+			CuSounds.play(cfg.mentionSoundVolume);
+		} catch (Exception e) {
+			CuSounds.LOGGER.warn("播放提示音失败", e);
 		}
 	}
 

@@ -5,8 +5,10 @@ import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.gui.components.PlayerTabOverlay;
 import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.Scoreboard;
@@ -68,13 +70,22 @@ public abstract class PlayerTabOverlayMixin {
 		int rowHeight = 9;
 		int y = listY + rowsPerColumn * rowHeight + 3;
 
+		/* 行结构和原版一致：8×8 头像 + 1px 间隔 + 名字，行高 9 */
+		int faceSize = 8;
+		int textOffset = faceSize + 1;
 		int width = listWidth;
-		for (String name : webNames) width = Math.max(width, font.width(label(name)) + 8);
+		for (String name : webNames) {
+			width = Math.max(width, textOffset + font.width(label(name)) + 4);
+		}
 		int x = screenWidth / 2 - width / 2;
 
 		graphics.fill(x - 1, y - 1, x + width + 1, y + webNames.size() * rowHeight + 1, 0x99000000);
+		var skin = DefaultPlayerSkin.getDefaultSkin();
 		for (int i = 0; i < webNames.size(); i++) {
-			graphics.text(font, label(webNames.get(i)), x + 4, y + i * rowHeight, 0xFFFFFFFF);
+			int rowY = y + i * rowHeight;
+			/* 网页玩家没有皮肤，用原版默认皮肤头，至少和上面几行的排版对齐 */
+			PlayerFaceExtractor.extractRenderState(graphics, skin, x + 1, rowY, faceSize);
+			graphics.text(font, label(webNames.get(i)), x + textOffset + 1, rowY, 0xFFFFFFFF);
 		}
 	}
 
