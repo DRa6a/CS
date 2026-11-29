@@ -593,13 +593,25 @@
   var failedImages = Object.create(null);
   SI.imageFailed = function (img) {
     if (!img) return;
-    try { failedImages[img.src] = true; } catch (e) {}
+    try { failedImages[img.dataset.origin || img.src] = true; } catch (e) {}
     if (img.parentNode) img.parentNode.removeChild(img);
   };
-  function imageAttrs(url) {
+  function imageAttrs(url, origin) {
     return ' src="' + SI.esc(url) + '" decoding="async" referrerpolicy="no-referrer"' +
+      (origin ? ' data-origin="' + SI.esc(origin) + '"' : '') +
       ' onerror="SI.imageFailed(this)"';
   }
+  /* 外站图片一律走服务端同源代理：网易封面有防盗链，皮肤站在部分浏览器里
+     还会被 OpaqueResponseBlocking 拦掉，直连就是空白。 */
+  SI.imageProxy = function (url) {
+    if (!url) return '';
+    if (url.indexOf('data:') === 0 || url.indexOf('/') === 0) return url;
+    return SI.apiBase() + '/api/image?url=' + encodeURIComponent(url);
+  };
+  SI.avatarProxy = function (name, size) {
+    return SI.apiBase() + '/api/avatar?name=' + encodeURIComponent(name || '?') +
+      '&size=' + (size || 96);
+  };
 
   /* 头像缓存版本：点「刷新头像缓存」后换版本号，给 URL 加参数强制重新加载 */
   SI.AVATAR_VERSION_KEY = 'si_avatar_version_v1';
@@ -623,9 +635,12 @@
     var h1 = 300 + (h % 56), h2 = (h1 + 42) % 360;
     var bg = 'linear-gradient(140deg, hsl(' + h1 + ',54%,56%), hsl(' + h2 + ',52%,46%))';
     var letter = '<span style="position:absolute;inset:0;display:grid;place-items:center">' + SI.esc(SI.initial(name)) + '</span>';
-    var real = url ? avatarUrl(url) : '';
-    var img = (!real || failedImages[real]) ? '' :
-      '<img' + imageAttrs(real) + ' alt="' + SI.esc(name) +
+    /* 头像统一问服务端要（内部会按配置模板取，取不到再回退正版皮肤站），
+       这样正版号和离线号都有机会出图，也不会被跨站策略拦。 */
+    var src = name ? SI.avatarProxy(name, 96) : '';
+    var key = 'avatar:' + name;
+    var img = (!src || failedImages[key]) ? '' :
+      '<img' + imageAttrs(src, key) + ' alt="' + SI.esc(name) +
       '" style="position:absolute;inset:0;width:100%;height:100%;object-fit:cover">';
     return '<span class="avatar ' + (cls || '') + '" style="background:' + bg + ';position:relative;overflow:hidden">' + letter + img + '</span>';
   };
@@ -653,7 +668,12 @@
     ['#FFD6E7', '#C9A7EE'], ['#FFC9D8', '#B9A4F0'], ['#FFE0EA', '#D3A7DC'],
     ['#F9C9E0', '#A9B4F2'], ['#FFD2C9', '#D7A8E8'], ['#F7CBE6', '#BBA0ED']
   ];
+  /* 同一首歌的占位封面每次重绘都会重新拼 SVG + encodeURIComponent，
+     列表滚动时这是纯浪费；按歌名缓存一份 data URI。 */
+  var svgCache = Object.create(null), svgCacheSize = 0;
   function svgCover(name) {
+    var cacheKey = String(name || '?');
+    if (svgCache[cacheKey]) return svgCache[cacheKey];
     var h = SI.hue(name + 'cover');
     var p = PALETTES[h % PALETTES.length];
     var svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200">' +
@@ -668,7 +688,12 @@
       '<text x="100" y="128" text-anchor="middle" font-size="64" font-weight="800" ' +
       'font-family="PingFang SC,Microsoft YaHei,sans-serif" fill="#6B3450" fill-opacity=".68">' +
       SI.esc(SI.initial(name)) + '</text></svg>';
-    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    var uri = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    if (svgCacheSize < 600) { /* 上限防止长时间挂机把歌名全存下来 */
+      svgCache[cacheKey] = uri;
+      svgCacheSize++;
+    }
+    return uri;
   }
   SI.svgCover = svgCover;
 

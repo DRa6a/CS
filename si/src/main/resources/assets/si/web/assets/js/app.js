@@ -235,18 +235,47 @@
     var m = String(text || '').match(/(\d{5,})/);
     return m ? Number(m[1]) : 0;
   }
-  async function loadPlaylists(q) {
-    var r = await SI.api('/api/playlists', { params: { q: q || '', limit: 20 } });
-    playlistCache = (r.data && r.data.playlists) || [];
-    setHTML('#playlistGrid', playlistCache.length ? playlistCache.map(function (p) {
+  function renderPlaylistGrid(list) {
+    setHTML('#playlistGrid', list.length ? list.map(function (p) {
       return '<div class="card playlist-card" data-playlist="' + esc(p.id) + '">' +
         SI.cover(p, 'card-cover') +
         '<div class="name">' + esc(p.name) + '</div>' +
-        '<div class="desc">' + esc(p.description || (p.trackCount + ' 首 · ' + p.creator)) + '</div>' +
-        '<div class="row" style="margin-top:10px;gap:6px">' + badge(p.trackCount + ' 首') +
-        '<span class="small dim">' + SI.fmtNum(p.playCount) + ' 次播放</span></div>' +
-        '</div>';
+        '<div class="desc">' + esc(p.description ||
+          ((p.trackCount || 0) + ' 首 · ' + (p.creator || '—'))) + '</div>' +
+        '<div class="row" style="margin-top:10px;gap:6px">' +
+        (p._pinned ? badge('歌单号命中', 'hot') : badge((p.trackCount || 0) + ' 首')) +
+        '<span class="small dim">' + (p.playCount ? SI.fmtNum(p.playCount) + ' 次播放' : '') +
+        '</span></div></div>';
     }).join('') : empty('没找到歌单', '', '♫'));
+  }
+
+  /**
+   * 一个框同时当「搜歌单」和「打开歌单号」用：
+   * 有关键词就搜，能解析出歌单号就顺带把那个歌单取出来置顶——
+   * 和网易云里「输数字先出歌单」的手感一致。
+   */
+  var playlistSeq = 0;
+  async function loadPlaylists(q) {
+    var query = String(q || '').trim();
+    var seq = ++playlistSeq;
+    var id = parsePlaylistId(query);
+    var jobs = [SI.api('/api/playlists', { params: { q: query, limit: 20 } })
+      .catch(function () { return { data: {} }; })];
+    if (id) {
+      jobs.push(SI.api('/api/playlist', { params: { id: id, limit: 1 } })
+        .catch(function () { return null; }));
+    }
+    var res = await Promise.all(jobs);
+    if (seq !== playlistSeq) return; /* 又改了输入，这次结果作废 */
+    var list = (res[0] && res[0].data && res[0].data.playlists) || [];
+    var pinned = res[1] && res[1].data && res[1].data.playlist;
+    var merged = [];
+    if (pinned) merged.push(Object.assign({}, pinned, { _pinned: true }));
+    list.forEach(function (p) {
+      if (!pinned || Number(p.id) !== Number(pinned.id)) merged.push(p);
+    });
+    playlistCache = merged;
+    renderPlaylistGrid(merged);
   }
   async function openPlaylist(id) {
     var r = await SI.api('/api/playlist', { params: { id: id, limit: 100 } });
@@ -316,6 +345,8 @@
       p.classList.toggle('hidden', p.dataset.content !== name);
     });
     try { localStorage.setItem('si_request_tab_v1', name); } catch (e) {}
+    /* 通知页面：切到「我喜欢的」时自己把收藏拉出来，不用再点一次按钮 */
+    SI.emit('request-tab', name);
   }
 
   async function initRequest() {
@@ -440,6 +471,15 @@
       likedBusy = false;
     }
     if ($('#btnLiked')) $('#btnLiked').addEventListener('click', function () { loadLiked(likedPage); });
+    /* 切到这个分栏就自动读第一页；按钮变成「刷新收藏」 */
+    var likedAutoLoaded = false;
+    function autoLoadLiked() {
+      if (likedAutoLoaded) return;
+      likedAutoLoaded = true;
+      loadLiked(0).catch(function () {});
+    }
+    SI.onScoped('request-tab', function (name) { if (name === 'liked') autoLoadLiked(); });
+    if (savedTab === 'liked') autoLoadLiked();
     var likedPager = $('#likedPager');
     if (likedPager) likedPager.addEventListener('click', function (e) {
       if (likedBusy) return;
@@ -455,16 +495,19 @@
       if (!card) return;
       openPlaylist(card.dataset.playlist).catch(function (err) { SI.toast(friendly(err), 'error'); });
     });
-    $('#playlistSearch').addEventListener('input', SI.debounce(function () {
-      loadPlaylists(this.value.trim()).catch(function (e) { SI.toast(friendly(e), 'error'); });
-    }, 380));
-    function openById() {
-      var id = parsePlaylistId($('#playlistId').value);
-      if (!id) { SI.toast('把歌单链接或歌单号粘进来', 'warn'); return; }
-      openPlaylist(id).catch(function (e) { SI.toast(friendly(e), 'error'); });
+    var plQuery = $('#playlistQuery');
+    function doPlaylistSearch() {
+      loadPlaylists(plQuery ? plQuery.value : '').catch(function (e) {
+        SI.toast(friendly(e), 'error');
+      });
     }
-    $('#btnOpenPlaylist').addEventListener('click', openById);
-    $('#playlistId').addEventListener('keydown', function (e) { if (e.key === 'Enter') openById(); });
+    if ($('#btnPlaylistSearch')) $('#btnPlaylistSearch').addEventListener('click', doPlaylistSearch);
+    if (plQuery) {
+      plQuery.addEventListener('keydown', function (e) { if (e.key === 'Enter') doPlaylistSearch(); });
+      plQuery.addEventListener('input', SI.debounce(function () {
+        if (plQuery.value.trim()) doPlaylistSearch();
+      }, 420));
+    }
     loadPlaylists('').catch(function (e) { setHTML('#playlistGrid', empty(friendly(e), '', '!')); });
   }
 
@@ -630,7 +673,7 @@
   var EVENT_TYPES = 'join,quit,death,command';
   /* 渲染上限。翻历史时会往里加更早的消息，所以别设太小，
      否则刚翻上去的内容又被截掉了。 */
-  var FEED_MAX = 500;
+  var FEED_MAX = 300;
 
   var chatBuf = [], eventBuf = [], eventSeq = 0, feedSig = '';
   /* 上滑翻历史的状态 */
@@ -837,7 +880,9 @@
     }
     var d = incoming || {};
     eventSeq = Number(d.latest) || eventSeq;
-    var rows = d.events || [];
+    /* WS 推来的快照没走 types 参数，可能带 chat / web / request：
+       这些已经在聊天流里显示过，再画一遍就成了带 chat 徽章的怪消息。 */
+    var rows = (d.events || []).filter(function (e) { return !!EVENT_LABEL[e.type]; });
     if (incremental) {
       var seen = {};
       eventBuf.forEach(function (e) { seen[e.id] = 1; });

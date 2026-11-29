@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#FBEFF5">
 <meta name="referrer" content="no-referrer">
+<link rel="icon" href="assets/favicon.svg?v=43" type="image/svg+xml">
 <script>
 /* 在样式表之前把主题落到 <html> 上，深色用户刷新时不会先闪一帧浅色 */
 (function () {
@@ -19,7 +20,7 @@
 })();
 </script>
 <title>聊天 · 点歌台</title>
-<link rel="stylesheet" href="assets/css/app.css?v=42">
+<link rel="stylesheet" href="assets/css/app.css?v=43">
 <style>
 /* 脚本下载前就能看到的静态加载层：网络慢时不会白屏 */
 #bootStatic{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#FBEFF5;color:#4A3540;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -44,11 +45,6 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 <header class="app-header" id="appHeader"></header>
 
 <main class="wrap">
-  <div class="page-head">
-    <h1>聊天</h1>
-    <p>服务器里的对话和动静，都在同一条时间线上</p>
-  </div>
-
   <section class="card solid feed-panel">
     <div class="section-head">
       <h2>服务器信息</h2>
@@ -73,9 +69,9 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 <div id="toast-host"></div>
 <div id="modalHost"></div>
 
-<script src="assets/js/core.js?v=42"></script>
-<script src="assets/js/player.js?v=42"></script>
-<script src="assets/js/shell.js?v=42"></script>
-<script src="assets/js/app.js?v=42"></script>
+<script src="assets/js/core.js?v=43"></script>
+<script src="assets/js/player.js?v=43"></script>
+<script src="assets/js/shell.js?v=43"></script>
+<script src="assets/js/app.js?v=43"></script>
 </body>
 </html>

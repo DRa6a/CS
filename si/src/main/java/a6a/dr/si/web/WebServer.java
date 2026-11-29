@@ -223,7 +223,7 @@ public final class WebServer {
 	/** 内置点歌台的文件清单（与 si-console 保持一致，嵌套资源也要显式列出） */
 	private static final List<String> BUILTIN_ASSETS = List.of(
 			"index.html", "chat.html", "settings.html", "api.html",
-			"assets/css/app.css",
+			"assets/css/app.css", "assets/favicon.svg",
 			"assets/js/core.js", "assets/js/player.js", "assets/js/shell.js", "assets/js/app.js");
 
 	private void loadAssets() {
@@ -368,6 +368,7 @@ public final class WebServer {
 			case "/chat" -> "chat.html";
 			case "/settings" -> "settings.html";
 			case "/api" -> "api.html";
+			case "/favicon.ico", "/favicon.svg" -> "assets/favicon.svg";
 			default -> path.substring(1);
 		};
 		if (name.contains("..")) {
@@ -439,6 +440,8 @@ public final class WebServer {
 			case "/api/events" -> apiEvents(exchange);
 			case "/api/health" -> apiHealth(exchange);
 			case "/api/server" -> apiServer(exchange);
+			case "/api/image" -> apiImage(exchange);
+			case "/api/avatar" -> apiAvatar(exchange);
 			case "/api/settings" -> apiSettings(exchange);
 			default -> sendError(exchange, 404, "接口不存在");
 		}
@@ -473,6 +476,137 @@ public final class WebServer {
 		body.addProperty("uptimeMs", Math.max(0L, now - SiCore.startedAt));
 		body.add("server", serverPayload());
 		sendJson(exchange, 200, body);
+	}
+
+	/* ------------------------------------------------------ 图片代理
+	   网易封面、皮肤站头像都带防盗链，浏览器跨站加载还会被 OpaqueResponseBlocking 拦掉
+	   （页面里表现为 NS_ERROR_DOM_NETWORK_ERR、封面空白、头像只剩字母）。
+	   由服务端取一次、同源吐给页面，顺带加一天缓存。只放行白名单域名，别变成任意 URL 代理。 */
+	private static final int IMAGE_MAX_BYTES = 4 * 1024 * 1024;
+	private record CachedImage(byte[] data, String type, long expiresAt) {
+	}
+	private final Map<String, CachedImage> avatarCache = new ConcurrentHashMap<>();
+
+	private static boolean imageHostAllowed(String host) {
+		String h = host.toLowerCase(Locale.ROOT);
+		if (h.startsWith("p") && h.endsWith(".music.126.net")) return true;
+		return h.equals("music.126.net") || h.endsWith(".music.126.net")
+				|| h.equals("126.net") || h.endsWith(".126.net")
+				|| h.equals("littleskin.cn") || h.endsWith(".littleskin.cn")
+				|| h.equals("mc-heads.net") || h.endsWith(".mc-heads.net")
+				|| h.equals("minotar.net") || h.endsWith(".minotar.net")
+				|| h.equals("cravatar.cn") || h.endsWith(".cravatar.cn")
+				|| h.equals("crafatar.com") || h.endsWith(".crafatar.com")
+				|| h.equals("textures.minecraft.net");
+	}
+
+	/** 取一张外站图片；失败返回 null（不抛，调用方自己决定回退） */
+	private byte[] fetchImage(String url, String referer) {
+		java.net.HttpURLConnection conn = null;
+		try {
+			java.net.URI uri = java.net.URI.create(url);
+			if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) return null;
+			if (!imageHostAllowed(uri.getHost())) return null;
+			conn = (java.net.HttpURLConnection) uri.toURL().openConnection();
+			conn.setConnectTimeout(6000);
+			conn.setReadTimeout(8000);
+			conn.setInstanceFollowRedirects(true);
+			conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
+			if (referer != null) conn.setRequestProperty("Referer", referer);
+			if (conn.getResponseCode() != 200) return null;
+			String type = conn.getContentType();
+			if (type == null || !type.toLowerCase(Locale.ROOT).startsWith("image/")) return null;
+			try (InputStream in = conn.getInputStream()) {
+				byte[] data = in.readNBytes(IMAGE_MAX_BYTES + 1);
+				return data.length > IMAGE_MAX_BYTES ? null : data;
+			}
+		} catch (Exception e) {
+			return null;
+		} finally {
+			if (conn != null) conn.disconnect();
+		}
+	}
+
+	private void sendImage(HttpExchange exchange, byte[] data, String type, int maxAge) throws IOException {
+		exchange.getResponseHeaders().set("Content-Type", type == null ? "image/png" : type);
+		exchange.getResponseHeaders().set("Cache-Control", "public, max-age=" + maxAge);
+		exchange.sendResponseHeaders(200, data.length);
+		try (OutputStream out = exchange.getResponseBody()) {
+			out.write(data);
+		}
+	}
+
+	/** GET /api/image?url= —— 专辑封面等外站图片的同源代理 */
+	private void apiImage(HttpExchange exchange) throws IOException {
+		String raw = queryParam(exchange, "url").trim();
+		if (raw.isEmpty()) {
+			sendError(exchange, 400, "缺少 url");
+			return;
+		}
+		java.net.URI uri;
+		try {
+			uri = java.net.URI.create(raw);
+		} catch (Exception e) {
+			sendError(exchange, 400, "地址不合法");
+			return;
+		}
+		if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null) {
+			sendError(exchange, 400, "只支持 https 地址");
+			return;
+		}
+		if (!imageHostAllowed(uri.getHost())) {
+			sendError(exchange, 403, "这个域名不在允许列表里");
+			return;
+		}
+		byte[] data = fetchImage(raw, "https://music.163.com/");
+		if (data == null) {
+			sendError(exchange, 502, "取图失败");
+			return;
+		}
+		sendImage(exchange, data, null, 86400);
+	}
+
+	/**
+	 * GET /api/avatar?name=&size= —— 玩家头像。
+	 *
+	 * <p>先按配置的模板取（默认 littleskin），拿不到再回退 mc-heads：
+	 * 正版号在皮肤站通常没有档案，只认前者就会一直是字母占位。</p>
+	 */
+	private void apiAvatar(HttpExchange exchange) throws IOException {
+		String name = queryParam(exchange, "name").trim();
+		if (name.isEmpty() || name.length() > 32) {
+			sendError(exchange, 400, "缺少玩家名");
+			return;
+		}
+		int size = 96;
+		try {
+			size = Math.max(16, Math.min(256, Integer.parseInt(queryParam(exchange, "size").trim())));
+		} catch (Exception ignored) {
+		}
+		String key = name.toLowerCase(Locale.ROOT) + '@' + size;
+		CachedImage cached = avatarCache.get(key);
+		long now = System.currentTimeMillis();
+		if (cached != null && cached.expiresAt() > now) {
+			sendImage(exchange, cached.data(), cached.type(), 3600);
+			return;
+		}
+		String encoded = java.net.URLEncoder.encode(name, StandardCharsets.UTF_8);
+		LinkedHashSet<String> sources = new LinkedHashSet<>();
+		String template = config.avatarUrl;
+		if (template != null && !template.isBlank()) {
+			sources.add(template.replace("{name}", encoded).replace("{uuid}", "")
+					.replace("{size}", String.valueOf(size)));
+		}
+		sources.add("https://mc-heads.net/avatar/" + encoded + "/" + size);
+		for (String src : sources) {
+			byte[] data = fetchImage(src, "https://littleskin.cn/");
+			if (data != null) {
+				avatarCache.put(key, new CachedImage(data, "image/png", now + 3600_000L));
+				sendImage(exchange, data, "image/png", 3600);
+				return;
+			}
+		}
+		sendError(exchange, 404, "没有头像");
 	}
 
 	/**

@@ -404,6 +404,13 @@ main.wrap { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; p
   text-shadow: 0 1px 6px rgba(255, 255, 255, .55);
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .55), 0 6px 16px rgba(184, 108, 152, .16);
 }
+/* 长列表离屏不排版：搜索结果 / 播放历史经常上百行，
+   浏览器原本每帧都要为看不见的行算布局，这是滚动卡顿的主要来源。 */
+.song-row, .hist-item, .feed-event, .feed-day {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+}
+
 /* 封面始终是浅粉底 + 深梅字，切换樱花夜后依然清晰 */
 .cover > img {
   position: absolute; inset: 0; z-index: 1;
