@@ -7,11 +7,17 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.chat.GuiMessage;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
+import net.minecraft.network.chat.contents.objects.PlayerSprite;
 import net.minecraft.util.FormattedCharSink;
 import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.item.component.ResolvableProfile;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 聊天栏 @ 相关增强：
@@ -85,6 +91,40 @@ public final class MentionHighlight {
 		return elapsed <= duration;
 	}
 
+	/** 文本里的 {@code @名字}：名字按 MC 用户名规则取，最长 16 位 */
+	private static final Pattern AT_NAME = Pattern.compile("@([A-Za-z0-9_]{1,16})");
+	/** 头像序列每帧都要用，按名字缓存一份，别在渲染循环里反复构造 Component */
+	private static final Map<String, FormattedCharSequence> HEAD_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
+
+	/** @ 的位置 -> 被 @ 的名字 */
+	private static Map<Integer, String> atNames(CharSequence text) {
+		Map<Integer, String> out = new LinkedHashMap<>();
+		Matcher matcher = AT_NAME.matcher(text);
+		while (matcher.find()) out.put(matcher.start(), matcher.group(1));
+		return out;
+	}
+
+	/**
+	 * 玩家头像（聊天内的小人头）。
+	 *
+	 * <p>用 26.2 的 {@link PlayerSprite} 聊天对象：正版/离线玩家都走同一套皮肤解析，
+	 * 解析不到就是默认皮肤，不会出现「有时有头像有时没有」。</p>
+	 */
+	private static FormattedCharSequence headFor(String name) {
+		FormattedCharSequence cached = HEAD_CACHE.get(name);
+		if (cached != null) return cached;
+		FormattedCharSequence created;
+		try {
+			Component head = Component.object(
+					new PlayerSprite(ResolvableProfile.createUnresolved(name), false));
+			created = head.getVisualOrderText();
+		} catch (Exception e) {
+			created = FormattedCharSequence.forward("", Style.EMPTY);
+		}
+		if (HEAD_CACHE.size() < 256) HEAD_CACHE.put(name, created);
+		return created;
+	}
+
 	/** 把行内的「@本机玩家」换成高亮色；没有 @ 自己就原样返回 */
 	public static FormattedCharSequence highlight(FormattedCharSequence seq) {
 		if (seq == null) return null;
@@ -97,7 +137,8 @@ public final class MentionHighlight {
 		if (text.indexOf("@") < 0) return seq;
 
 		List<int[]> ranges = mentionRanges(text, self);
-		if (ranges.isEmpty()) return seq;
+		Map<Integer, String> heads = atNames(text);
+		if (ranges.isEmpty() && heads.isEmpty()) return seq;
 
 		// 逐字符收集，顺便记下每个 code point 在字符串里的起始下标
 		List<Integer> codepoints = new ArrayList<>();
@@ -126,7 +167,7 @@ public final class MentionHighlight {
 				}
 			}
 		}
-		if (!any) return seq;
+		if (!any && heads.isEmpty()) return seq;
 
 		int base = colorOf(cfg.mentionHighlightColor);
 		int color = cfg.mentionBlink ? pulse(base) : base;
@@ -136,13 +177,21 @@ public final class MentionHighlight {
 		for (int i = 1; i <= codepoints.size(); i++) {
 			boolean cut = i == codepoints.size()
 					|| !styles.get(i).equals(styles.get(start))
-					|| marked[i] != marked[start];
+					|| marked[i] != marked[start]
+					/* 在 @ 前切一段，好把 @ 换成玩家头像 */
+					|| (i < codepoints.size() && heads.containsKey(starts[i]));
 			if (!cut) continue;
-			StringBuilder part = new StringBuilder(i - start);
-			for (int k = start; k < i; k++) part.appendCodePoint(codepoints.get(k));
-			Style style = styles.get(start);
-			if (marked[start]) style = style.withColor(color);
-			parts.add(FormattedCharSequence.forward(part.toString(), style));
+			boolean withHead = start < codepoints.size() && heads.containsKey(starts[start]);
+			/* 有头像时丢掉 '@' 本身，渲染成「头像 + 名字」，和原版聊天头像一致 */
+			int from = start + (withHead ? 1 : 0);
+			if (withHead) parts.add(headFor(heads.get(starts[start])));
+			if (from < i) {
+				StringBuilder part = new StringBuilder(i - from);
+				for (int k = from; k < i; k++) part.appendCodePoint(codepoints.get(k));
+				Style style = styles.get(from);
+				if (marked[from]) style = style.withColor(color);
+				parts.add(FormattedCharSequence.forward(part.toString(), style));
+			}
 			start = i;
 		}
 		if (parts.isEmpty()) return seq;
