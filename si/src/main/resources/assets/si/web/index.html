@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#FBEFF5">
 <meta name="referrer" content="no-referrer">
-<link rel="icon" href="assets/favicon.svg?v=43" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.svg?v=44" type="image/svg+xml">
 <script>
 /* 在样式表之前把主题落到 <html> 上，深色用户刷新时不会先闪一帧浅色 */
 (function () {
@@ -20,7 +20,7 @@
 })();
 </script>
 <title>点歌 · 点歌台</title>
-<link rel="stylesheet" href="assets/css/app.css?v=43">
+<link rel="stylesheet" href="assets/css/app.css?v=44">
 <style>
 /* 脚本下载前就能看到的静态加载层：网络慢时不会白屏 */
 #bootStatic{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#FBEFF5;color:#4A3540;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -57,20 +57,13 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
   </div>
 
   <div class="tab-content" data-content="search">
-  <section class="card solid">
-    <div class="search-box">
+  <section class="section">
+    <div class="search-box" style="margin-bottom:16px">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
       <input class="input" id="searchInput" placeholder="搜歌名、歌手，或粘贴歌曲号" autocomplete="off">
       <button class="btn btn-primary" id="btnSearch">搜索</button>
     </div>
-    <div class="small dim" id="searchMeta" style="margin-top:12px"></div>
-    <div class="hint-line" id="requestHint" hidden></div>
-  </section>
-
-  <section class="section">
-    <div class="row" style="justify-content:flex-end;margin-bottom:8px">
-      <button class="btn btn-sm btn-ghost" id="clearSearch">清空</button>
-    </div>
+    <div class="small dim" id="searchMeta" style="margin-bottom:8px"></div>
     <div class="card solid list-scroll" id="searchResults">
       <div class="empty"><span class="big">♫</span>输入歌名或歌手开始搜索</div>
     </div>
@@ -121,9 +114,9 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 <div id="toast-host"></div>
 <div id="modalHost"></div>
 
-<script src="assets/js/core.js?v=43"></script>
-<script src="assets/js/player.js?v=43"></script>
-<script src="assets/js/shell.js?v=43"></script>
-<script src="assets/js/app.js?v=43"></script>
+<script src="assets/js/core.js?v=44"></script>
+<script src="assets/js/player.js?v=44"></script>
+<script src="assets/js/shell.js?v=44"></script>
+<script src="assets/js/app.js?v=44"></script>
 </body>
 </html>

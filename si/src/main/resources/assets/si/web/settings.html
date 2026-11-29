@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#FBEFF5">
 <meta name="referrer" content="no-referrer">
-<link rel="icon" href="assets/favicon.svg?v=43" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.svg?v=44" type="image/svg+xml">
 <script>
 /* 在样式表之前把主题落到 <html> 上，深色用户刷新时不会先闪一帧浅色 */
 (function () {
@@ -20,7 +20,7 @@
 })();
 </script>
 <title>设置 · 点歌台</title>
-<link rel="stylesheet" href="assets/css/app.css?v=43">
+<link rel="stylesheet" href="assets/css/app.css?v=44">
 <style>
 /* 脚本下载前就能看到的静态加载层：网络慢时不会白屏 */
 #bootStatic{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#FBEFF5;color:#4A3540;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -187,6 +187,10 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
         <div class="divider"></div>
         <label for="defaultTarget" class="field-label">默认点歌对象</label>
         <select class="select" id="defaultTarget"><option value="self">我自己</option></select>
+        <p class="card-sub" style="margin-top:10px">
+          点歌会送去哪：你在服务器里、且对方装了 Cu 模组，就在游戏里播放；
+          不在服务器里、或没人能收歌时，改在这台设备上播放，进服后再一起听。
+        </p>
       </section>
 
       <section class="card tight">
@@ -205,9 +209,9 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 <div id="toast-host"></div>
 <div id="modalHost"></div>
 
-<script src="assets/js/core.js?v=43"></script>
-<script src="assets/js/player.js?v=43"></script>
-<script src="assets/js/shell.js?v=43"></script>
-<script src="assets/js/app.js?v=43"></script>
+<script src="assets/js/core.js?v=44"></script>
+<script src="assets/js/player.js?v=44"></script>
+<script src="assets/js/shell.js?v=44"></script>
+<script src="assets/js/app.js?v=44"></script>
 </body>
 </html>

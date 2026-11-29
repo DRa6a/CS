@@ -309,34 +309,6 @@
     });
   }
 
-  /* 点歌面板下方的常驻说明：让「点了没反应」变成「点了声音会去哪」。
-     规则很简单——你在游戏里就放游戏里，不在就放这台设备。 */
-  function renderRequestHint(s) {
-    var el = $('#requestHint');
-    if (!el) return;
-    var msg = '', cls = '';
-    if (!s || !s.ok) {
-      msg = '连不上服务器';
-      cls = 'warn';
-    } else if (s.canHear === 0 && s.online === 0) {
-      msg = '服务器里没有人 · 将在这台设备播放';
-      cls = 'warn';
-    } else if (s.canHear === 0) {
-      msg = s.online + ' 人在线，都没装 Cu · 将在这台设备播放';
-      cls = 'warn';
-    } else if (!s.selfOnline) {
-      msg = '你不在服里 · ' + s.canHear + ' 人能听到，同时本机播放';
-      cls = '';
-    } else {
-      msg = s.canHear + ' 人能听到';
-      cls = '';
-    }
-    el.hidden = false;
-    el.className = 'hint-line' + (cls ? ' ' + cls : '');
-    el.textContent = msg;
-  }
-  SI.renderRequestHint = renderRequestHint;
-
   function activateRequestTab(name) {
     $$('#requestTabs [data-tab]').forEach(function (b) {
       b.classList.toggle('active', b.dataset.tab === name);
@@ -360,9 +332,8 @@
     var savedTab = '';
     try { savedTab = localStorage.getItem('si_request_tab_v1') || ''; } catch (e) {}
     if (savedTab) activateRequestTab(savedTab);
-    SI.onScoped('targets', renderRequestHint);
     SI.fillTargets($('#requestTarget'));
-    /* 谁在线是会变的：定期重算下拉框和说明，但别在用户正拉着下拉框时重建 DOM */
+    /* 谁在线是会变的：定期重算下拉框，但别在用户正拉着下拉框时重建 DOM */
     SI.poll('requestTargets', function () {
       var sel = $('#requestTarget');
       if (!sel || document.activeElement === sel) return;
@@ -379,14 +350,6 @@
       await SI.requestSong({ id: 0, name: name || '自定义音频', artist: '直链', url: url, state: 'OK' },
         targetValue('#requestTarget'));
       busy(btnRaw, false);
-    });
-
-    /* 清空搜索 */
-    var btnClear = $('#clearSearch');
-    if (btnClear) btnClear.addEventListener('click', function () {
-      input.value = '';
-      results.innerHTML = empty('输入歌名或歌手开始搜索', '', '♫');
-      setHTML('#searchMeta', '');
     });
 
     /* 输入时每停一下就搜一次，旧请求可能比新的晚回来。
