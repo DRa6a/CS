@@ -95,6 +95,37 @@
     st.playing = false;
   }
 
+  /**
+   * 取一个真正能播的地址：列表里的 url 可能是「30 秒试听」（song.trial），
+   * 这时先问服务端按需解析一次——用的就是点歌那套 external → netease 顺序，
+   * 拿到全曲再播；解析不到才退回列表里的地址（至少还能听试听）。
+   *
+   * @returns Promise<{url: string, source: string, trial: boolean}>
+   */
+  SI.webResolve = function (song) {
+    var fallback = (song && song.url) || '';
+    if (!song || !song.id || !song.trial) {
+      return Promise.resolve({ url: fallback, source: '', trial: false });
+    }
+    var path = '/api/resolve?id=' + encodeURIComponent(song.id);
+    /* 与点歌一致：解析开关关着就跟随服务器配置，别在这里越权决定音源 */
+    if (SI.state.parseEnabled) path += '&source=' + (SI.state.parseBase ? 'external' : 'auto');
+    /* etag:false —— 解析结果是一次性的，别让 304 把地址吞掉 */
+    return SI.api(path, { auth: true, etag: false }).then(function (r) {
+      var d = (r && r.data) || {};
+      if (d.url && d.playable !== false) {
+        return {
+          url: d.url,
+          source: d.source === 'external' ? '解析服务' : '网易云',
+          trial: false
+        };
+      }
+      return { url: fallback, source: '', trial: !!fallback };
+    }).catch(function () {
+      return { url: fallback, source: '', trial: !!fallback };
+    });
+  };
+
   SI.webPlay = function (song, reason) {
     if (!song) return false;
     stopAll();

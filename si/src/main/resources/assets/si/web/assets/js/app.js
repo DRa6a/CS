@@ -73,6 +73,7 @@
   /* ------------------------------------------------------ 歌曲组件（带专辑封面） */
   var SONG_HINT = {
     OK:      null,
+    TRIAL:   { label: '会员 · 仅试听', cls: 'warn' },
     LOGIN:   { label: '会员 · 绑定后能听', cls: 'warn' },
     NONE:    { label: '暂时听不了',        cls: 'danger' },
     UNKNOWN: null
@@ -128,14 +129,18 @@
   };
   /* 本机播放：只负责「放起来没有」，提示语交给调用方拼，
      这样「游戏里投递成功 + 自己也要听」能合成一条消息，而不是弹两次。 */
-  function startLocal(song) {
-    if (!/^https?:\/\//i.test(song.url || '')) return { ok: false, why: '这首没有可用直链' };
-    SI.webPlay(song, '本机播放');
+  /* 本机试听：列表给的地址可能只是 30 秒试听，先按需解析一次再播。
+     解析走的是服务端同一套音源顺序（external → netease），解析不到才退回试听。 */
+  async function startLocal(song) {
+    if (!song || (!song.url && !song.id)) return { ok: false, why: '这首没有可用直链' };
+    var r = await SI.webResolve(song);
+    if (!/^https?:\/\//i.test(r.url || '')) return { ok: false, why: '这首没有可用直链' };
+    SI.webPlay(Object.assign({}, song, { url: r.url }), '本机播放' + (r.source ? ' · ' + r.source : ''));
     var st = SI.webPlayerState ? SI.webPlayerState() : null;
     if (st && st.error) return { ok: false, why: st.error };
     /* 侧栏会在开始播放时自动弹出，这里补一次，确保用户看见「正在放什么」 */
     if (SI.sideOpen) SI.sideOpen(true);
-    return { ok: true };
+    return { ok: true, trial: !!r.trial };
   }
 
   SI.requestSong = async function (song, target) {
@@ -163,7 +168,7 @@
       /* 点歌人自己不在游戏里：不管服务端投递成不成功，都在这台设备上放一遍。
          以前只有失败时才本机播放，于是「别人听到了、自己没听到」也像没点成。 */
       if (d.requesterOnline === false) {
-        var local = startLocal(song);
+        var local = await startLocal(song);
         SI.toast(local.ok
           ? '已点《' + title + '》· ' + where + '，这台设备也放一遍'
           : '已点《' + title + '》· ' + where + '（' + local.why + '，本机放不了）',
@@ -181,7 +186,7 @@
          能拿到直链就退化成在这台设备上播放，并且明确告诉用户「游戏里没响」。 */
       if (PREVIEW_CODES[code] || OFFLINE_RE.test(e.message || '')) {
         var note = PREVIEW_CODES[code] || '对方不在服务器里，已在这台设备上播放';
-        var res = startLocal(song);
+        var res = await startLocal(song);
         if (res.ok) {
           SI.toast(note, 'ok', 4000);
           SI.startCooldown(8);

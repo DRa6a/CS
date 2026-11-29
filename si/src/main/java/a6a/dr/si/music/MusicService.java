@@ -57,10 +57,21 @@ public final class MusicService {
 	public record QrState(int code, String message, Profile profile) {
 	}
 
-	/** 单首歌的可播性：code 200 可播 / -110 需要登录 / 404 无版权 */
-	public record Resolved(long id, int code, String url, int fee) {
+	/**
+	 * 单首歌的可播性：code 200 可播 / -110 需要登录 / 404 无版权。
+	 *
+	 * <p>{@code timeMs} 是接口返回的音频实际时长，{@code trial} 表示这只是试听片段。
+	 * 网易云对付费/无版权歌曲会返回 <b>code 200 + url + freeTrialInfo</b>，
+	 * 也就是说「有地址」并不等于「能听完整首」，必须单独判断，否则网页会播 30 秒就断。</p>
+	 */
+	public record Resolved(long id, int code, String url, int fee, long timeMs, boolean trial) {
 		public boolean playable() {
 			return url != null && !url.isBlank();
+		}
+
+		/** 完整可播（不是试听片段） */
+		public boolean full() {
+			return playable() && !trial;
 		}
 
 		public boolean needLogin() {
@@ -635,7 +646,14 @@ public final class MusicService {
 				int code = item.has("code") ? item.get("code").getAsInt() : -1;
 				String resolvedUrl = string(item, "url", null);
 				int fee = item.has("fee") ? item.get("fee").getAsInt() : 0;
-				Resolved resolved = new Resolved(id, code, resolvedUrl, fee);
+				long timeMs = longOf(item, "time");
+				/* 试听片段的两种标志：
+				   1) freeTrialInfo 非空 —— 网易云自己标了「这是试用段」；
+				   2) 返回时长不到 60 秒 —— 正常歌曲不会这么短，试听段一般是 30~47 秒。
+				   （免费/无版权歌曲这两个都不成立，time 就是整首时长。） */
+				boolean trial = (item.has("freeTrialInfo") && !item.get("freeTrialInfo").isJsonNull())
+						|| (timeMs > 0L && timeMs < 60_000L);
+				Resolved resolved = new Resolved(id, code, resolvedUrl, fee, timeMs, trial);
 				result.put(id, resolved);
 				resolveCache.put(id + tag, resolved);
 			}

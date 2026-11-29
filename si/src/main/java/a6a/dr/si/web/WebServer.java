@@ -434,6 +434,7 @@ public final class WebServer {
 			case "/api/playlist" -> apiPlaylist(exchange);
 			case "/api/liked" -> apiLiked(exchange);
 			case "/api/request" -> apiRequest(exchange);
+			case "/api/resolve" -> apiResolve(exchange);
 			case "/api/entries", "/api/history" -> apiEntries(exchange);
 			case "/api/playing" -> apiPlaying(exchange);
 			case "/api/message" -> apiMessage(exchange);
@@ -1042,9 +1043,15 @@ public final class WebServer {
 		Map<Long, MusicService.Resolved> resolved = SiCore.music().resolveUrls(ids, cookie);
 		for (MusicService.Song song : songs) {
 			MusicService.Resolved state = resolved.get(song.id());
+			/* 试听判定要多看一层：接口自称的 trial，或者返回时长明显短于歌曲本身
+			   （免费/无版权歌曲 time 就是整首，不会命中）。 */
+			boolean trial = state != null && (state.trial()
+					|| (state.timeMs() > 0L && song.durationMs() > 0L
+						&& state.timeMs() * 5L < song.durationMs() * 4L));
 			String playState = state == null ? "UNKNOWN"
-					: state.playable() ? "OK"
-					: state.needLogin() ? "LOGIN" : "NONE";
+					: state.needLogin() ? "LOGIN"
+					: trial ? "TRIAL"
+					: state.playable() ? "OK" : "NONE";
 			JsonObject item = new JsonObject();
 			item.addProperty("id", song.id());
 			item.addProperty("name", song.name());
@@ -1054,6 +1061,9 @@ public final class WebServer {
 			item.addProperty("cover", thumbUrl(song.cover(), 200));
 			item.addProperty("fee", song.fee());
 			item.addProperty("state", playState);
+			item.addProperty("trial", trial);
+			/* 试听也把地址给出去，作为「按需解析失败」时的兜底；
+			   前端看到 trial 会先调 /api/resolve 要完整音源。 */
 			item.addProperty("url", state != null && state.playable()
 					? state.url()
 					: SiCore.music().outerUrl(song.id()));
@@ -1168,6 +1178,74 @@ public final class WebServer {
 		return item;
 	}
 
+	/** 一次音源解析的结果：地址 + 实际用到的音源 */
+	private record Pick(String url, String source) {
+	}
+
+	/**
+	 * 按配置的音源顺序解析一首歌：external（third-party 解析）→ netease → null。
+	 *
+	 * <p>点歌（{@code /api/request}）和网页按需播放（{@code /api/resolve}）都走这里，
+	 * 避免出现「点歌能吃全曲、网页试听还停在网易云试听片段」这种两套行为。</p>
+	 */
+	private Pick pickById(long songId, String cookie, String want) {
+		if (songId <= 0L) return new Pick(null, "netease");
+		if ("external".equals(want) || "auto".equals(want)) {
+			ExternalSource ext = SiCore.external();
+			if (ext != null && ext.enabled()) {
+				String extUrl = ext.resolve(songId);
+				if (extUrl != null && !extUrl.isBlank()) return new Pick(extUrl, "external");
+			}
+		}
+		if (!"external".equals(want)) {
+			String netUrl = SiCore.music().resolveUrl(songId, cookie);
+			if (netUrl != null && !netUrl.isBlank()) return new Pick(netUrl, "netease");
+		}
+		return new Pick(null, "netease");
+	}
+
+	/**
+	 * GET /api/resolve?id=&source= —— 网页真正要播时按需解析一次。
+	 *
+	 * <p>列表接口不可能为 30 首歌逐首调外部解析（会把第三方接口打爆），所以列表里
+	 * 只标 {@code trial}；等到用户点播放，再在这里解析一次。external 自带 3 分钟缓存，
+	 * 同一首歌重复播放不会重复请求。</p>
+	 */
+	private void apiResolve(HttpExchange exchange) throws IOException {
+		SessionStore.Session session = session(exchange);
+		if (session == null) {
+			sendError(exchange, 401, "请先登录");
+			return;
+		}
+		long id = longParam(exchange, "id", 0L);
+		if (id <= 0L) {
+			sendError(exchange, 400, "缺少歌曲 id");
+			return;
+		}
+		String cookie = SiCore.netease().cookie(session.name());
+		String want = queryParam(exchange, "source").trim().toLowerCase(Locale.ROOT);
+		if (!"netease".equals(want) && !"external".equals(want) && !"auto".equals(want)) {
+			want = config.musicSource == null ? "netease" : config.musicSource;
+		}
+
+		Pick pick = pickById(id, cookie, want);
+		JsonObject body = ok();
+		body.addProperty("id", id);
+		body.addProperty("source", pick.source());
+		if (pick.url() == null) {
+			body.addProperty("url", "");
+			body.addProperty("reason", "解析不到完整音源");
+			sendJson(exchange, 200, body);
+			return;
+		}
+		/* 顺手探一下能不能真的取到音频，前端就不用先播一次再失败 */
+		MusicService.Probe probe = SiCore.music().probe(pick.url());
+		body.addProperty("url", pick.url());
+		body.addProperty("playable", probe.ok());
+		if (!probe.ok() && probe.error() != null) body.addProperty("reason", probe.error());
+		sendJson(exchange, 200, body);
+	}
+
 	private void apiRequest(HttpExchange exchange) throws IOException {
 		if (!"POST".equals(exchange.getRequestMethod())) {
 			sendError(exchange, 405, "请使用 POST");
@@ -1252,25 +1330,10 @@ public final class WebServer {
 		String url = null;
 		String source = "netease";
 		if (songId > 0) {
-			// 适配服务（无 cookie、独立解析）：external / auto 时优先尝试
-			if ("external".equals(want) || "auto".equals(want)) {
-				ExternalSource ext = SiCore.external();
-				if (ext != null && ext.enabled()) {
-					String extUrl = ext.resolve(songId);
-					if (extUrl != null && !extUrl.isBlank()) {
-						url = extUrl;
-						source = "external";
-					}
-				}
-			}
-			// 网易云解析：netease 默认 / auto 回退 / external 未选中时
-			if (url == null && !"external".equals(want)) {
-				String netUrl = SiCore.music().resolveUrl(songId, cookie);
-				if (netUrl != null && !netUrl.isBlank()) {
-					url = netUrl;
-					source = "netease";
-				}
-			}
+			/* 与 /api/resolve 共用同一套顺序：external（解析服务）→ netease → 兜底 */
+			Pick pick = pickById(songId, cookie, want);
+			url = pick.url();
+			source = pick.source();
 		}
 		if (url == null && !rawUrl.isBlank()) {
 			url = rawUrl;
