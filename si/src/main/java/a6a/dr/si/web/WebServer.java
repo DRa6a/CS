@@ -500,8 +500,20 @@ public final class WebServer {
 				|| h.equals("textures.minecraft.net");
 	}
 
+	/**
+	 * 网易封面原图动辄 5MB，列表里只需要缩略图。
+	 * CDN 自带 {@code ?param=宽y高}，换掉 URL 比服务端转码省事得多（200×200 约 60KB）。
+	 */
+	private static String thumbUrl(String url, int size) {
+		if (url == null || url.isBlank()) return "";
+		String lower = url.toLowerCase(Locale.ROOT);
+		if (!lower.contains("music.126.net")) return url;
+		if (lower.contains("param=")) return url;
+		return url + (url.indexOf('?') >= 0 ? "&" : "?") + "param=" + size + "y" + size;
+	}
+
 	/** 取一张外站图片；失败返回 null（不抛，调用方自己决定回退） */
-	private byte[] fetchImage(String url, String referer) {
+	private CachedImage fetchImage(String url, String referer) {
 		java.net.HttpURLConnection conn = null;
 		try {
 			java.net.URI uri = java.net.URI.create(url);
@@ -518,7 +530,8 @@ public final class WebServer {
 			if (type == null || !type.toLowerCase(Locale.ROOT).startsWith("image/")) return null;
 			try (InputStream in = conn.getInputStream()) {
 				byte[] data = in.readNBytes(IMAGE_MAX_BYTES + 1);
-				return data.length > IMAGE_MAX_BYTES ? null : data;
+				return data.length > IMAGE_MAX_BYTES ? null
+						: new CachedImage(data, type, 0L);
 			}
 		} catch (Exception e) {
 			return null;
@@ -558,12 +571,12 @@ public final class WebServer {
 			sendError(exchange, 403, "这个域名不在允许列表里");
 			return;
 		}
-		byte[] data = fetchImage(raw, "https://music.163.com/");
-		if (data == null) {
+		CachedImage image = fetchImage(raw, "https://music.163.com/");
+		if (image == null) {
 			sendError(exchange, 502, "取图失败");
 			return;
 		}
-		sendImage(exchange, data, null, 86400);
+		sendImage(exchange, image.data(), image.type(), 86400);
 	}
 
 	/**
@@ -599,10 +612,11 @@ public final class WebServer {
 		}
 		sources.add("https://mc-heads.net/avatar/" + encoded + "/" + size);
 		for (String src : sources) {
-			byte[] data = fetchImage(src, "https://littleskin.cn/");
-			if (data != null) {
-				avatarCache.put(key, new CachedImage(data, "image/png", now + 3600_000L));
-				sendImage(exchange, data, "image/png", 3600);
+			CachedImage image = fetchImage(src, "https://littleskin.cn/");
+			if (image != null) {
+				CachedImage entry = new CachedImage(image.data(), image.type(), now + 3600_000L);
+				avatarCache.put(key, entry);
+				sendImage(exchange, entry.data(), entry.type(), 3600);
 				return;
 			}
 		}
@@ -1036,7 +1050,7 @@ public final class WebServer {
 			item.addProperty("artist", song.artist());
 			item.addProperty("album", song.album());
 			item.addProperty("duration", song.durationMs());
-			item.addProperty("cover", song.cover());
+			item.addProperty("cover", thumbUrl(song.cover(), 200));
 			item.addProperty("fee", song.fee());
 			item.addProperty("state", playState);
 			item.addProperty("url", state != null && state.playable()
@@ -1145,7 +1159,7 @@ public final class WebServer {
 		JsonObject item = new JsonObject();
 		item.addProperty("id", playlist.id());
 		item.addProperty("name", playlist.name());
-		item.addProperty("cover", playlist.cover());
+		item.addProperty("cover", thumbUrl(playlist.cover(), 300));
 		item.addProperty("trackCount", playlist.trackCount());
 		item.addProperty("creator", playlist.creator());
 		item.addProperty("playCount", playlist.playCount());

@@ -603,6 +603,14 @@
   }
   /* 外站图片一律走服务端同源代理：网易封面有防盗链，皮肤站在部分浏览器里
      还会被 OpaqueResponseBlocking 拦掉，直连就是空白。 */
+  /* 网易封面原图常有几 MB，列表里只值几十 KB：CDN 的 param 参数直接要缩略图。
+     老缓存里存的可能是原图地址，这里也补一刀。 */
+  SI.thumb = function (url, size) {
+    if (!url) return url;
+    if (url.indexOf('music.126.net') < 0 || url.indexOf('param=') >= 0) return url;
+    var s = size || 200;
+    return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'param=' + s + 'y' + s;
+  };
   SI.imageProxy = function (url) {
     if (!url) return '';
     if (url.indexOf('data:') === 0 || url.indexOf('/') === 0) return url;
@@ -706,11 +714,12 @@
     var name = obj ? (obj.name || obj.title || '?') : (source || '?');
     var artist = obj ? (obj.artist || '') : '';
     var url = obj ? (obj.cover || SI.coverFor(name, artist)) : SI.coverFor(name, '');
-    var real = (!url || failedImages[url]) ? '' : url;
+    var real = (!url || failedImages[url]) ? '' : SI.thumb(url, 200);
     var h = SI.hue(name + 'cover'), p = PALETTES[h % PALETTES.length];
     var bg = 'linear-gradient(145deg,' + p[0] + ',' + p[1] + ')';
     var img = real
-      ? '<img' + imageAttrs(real) + ' alt="' + SI.esc(name) + ' 专辑封面" loading="lazy">'
+      /* 先要缩略图，再走服务端同源代理：外站直连会被防盗链 / 跨站策略挡掉 */
+      ? '<img' + imageAttrs(SI.imageProxy(real), url) + ' alt="' + SI.esc(name) + ' 专辑封面" loading="lazy">'
       : '<img src="' + SI.esc(svgCover(name)) + '" alt="' + SI.esc(name) + ' 专辑封面" loading="lazy">';
     return '<div class="cover ' + (cls || '') + '" style="background:' + bg + '">' +
       '<span class="cover-fallback">' + SI.esc(SI.initial(name)) + '</span>' + img + '</div>';

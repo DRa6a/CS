@@ -751,7 +751,7 @@
     if (items.length) {
       host.innerHTML = feedHtml(items);
     } else {
-      host.innerHTML = empty('这里还很安静', '', '💬');
+      host.innerHTML = empty('这里还很安静', '', '✉');
     }
     host.scrollTop = nearBottom ? host.scrollHeight : host.scrollHeight - fromBottom;
     setHTML('#feedCount', items.length ? items.length + ' 条' : '');

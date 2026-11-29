@@ -642,7 +642,8 @@ main.wrap { position: relative; z-index: 1; max-width: 1180px; margin: 0 auto; p
 .stat .num { font-size: 26px; font-weight: 800; letter-spacing: -.03em; }
 .stat .label { font-size: 11.5px; color: var(--dim); margin-top: 2px; }
 .empty { text-align: center; padding: 42px 16px; color: var(--dim); }
-.empty .big { display: block; font-size: 32px; margin-bottom: 8px; opacity: .55; }
+/* 空状态图标统一成单色：彩色 emoji 和整体配色对不上 */
+.empty .big { display: block; font-size: 30px; margin-bottom: 8px; opacity: .55; filter: grayscale(1); }
 .empty p { margin: 4px 0 0; font-size: 12.5px; }
 .msg { padding: 11px 14px; border-radius: 12px; font-size: 12.5px; margin-top: 12px; }
 .msg.ok { background: rgba(44,158,130,.12); color: var(--mint); }
