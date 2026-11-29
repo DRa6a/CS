@@ -316,7 +316,7 @@ public final class TimelineScreen extends Screen {
 		/* 原版菜单都是先把游戏画面压暗再放控件，否则半透明面板会跟世界糊在一起 */
 		graphics.fill(0, 0, this.width, this.height, 0x99101010);
 		graphics.fill(EDGE, 8, this.width - EDGE, this.height - 40, PANEL_BG);
-		graphics.outline(EDGE, 8, this.width - EDGE, this.height - 40, PANEL_EDGE);
+		graphics.outline(EDGE, 8, this.width - EDGE * 2, this.height - 48, PANEL_EDGE);
 
 		super.extractRenderState(graphics, mouseX, mouseY, delta);
 
@@ -364,7 +364,8 @@ public final class TimelineScreen extends Screen {
 		int ix = x + 6;
 		int iy = y + (CARD_H - ICON) / 2;
 		graphics.fill(ix, iy, ix + ICON, iy + ICON, 0xFF141414);
-		graphics.outline(ix, iy, ix + ICON, iy + ICON, 0xFF5A5A5A);
+		/* outline 的参数是 (x, y, 宽, 高)，不是两个角坐标 */
+		graphics.outline(ix, iy, ICON, ICON, 0xFF5A5A5A);
 		graphics.centeredText(this.font, glyph, ix + ICON / 2, iy + (ICON - this.font.lineHeight) / 2, color);
 	}
 
