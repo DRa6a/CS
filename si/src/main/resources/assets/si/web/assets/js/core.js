@@ -14,16 +14,15 @@
   }
   var CONFIG_BASE = configuredBaseUrl();
 
-  /* 页面从哪台机器打开，就默认连哪台机器的 Si 服务（端口 8765）。
-     双击本地文件打开时退回 127.0.0.1。
-     注意：这里必须跟着页面协议走——https 页面拼出 http:// 既会连错机器，
-     又会被浏览器的混合内容策略拦掉（外部静态托管上就是这个症状）。 */
+  /* 页面从哪台机器打开，就默认连哪台机器的 Si 服务。
+     内置网页本来就是 Si 自己发出来的，接口和页面同一个源 —— 直接用 location.origin。
+     旧实现固定拼 :8765，一旦端口映射（比如对外 14312 → 内网 8765）或反代改端口，
+     页面能打开、登录却连不上，因为请求被发到了没映射的 8765。
+     双击本地文件（file://）时才退回本机默认端口。 */
   function defaultBaseUrl() {
-    var host = location.hostname;
-    var secure = location.protocol === 'https:';
-    var scheme = secure ? 'https://' : 'http://';
-    if (!host || host === 'localhost' || host === '127.0.0.1') return scheme + '127.0.0.1:8765';
-    return scheme + host + ':8765';
+    var proto = location.protocol;
+    if (proto === 'http:' || proto === 'https:') return location.origin;
+    return 'http://127.0.0.1:8765';
   }
   var DEFAULTS = {
     baseUrl: CONFIG_BASE || defaultBaseUrl(),
