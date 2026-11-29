@@ -32,8 +32,10 @@ import java.util.Set;
  * 每 tick 比对 {@link AudioEngine#revision()} / {@link PlayHistory#revision()} 才重建快照。</p>
  */
 public final class TimelineScreen extends Screen {
-	private static final int CARD_W = 150;
-	private static final int CARD_H = 86;
+	/* 尺寸照原版成就条目：横向一条，左边图标格，右边标题 + 副标题 */
+	private static final int CARD_W = 170;
+	private static final int CARD_H = 38;
+	private static final int ICON = 16;
 	private static final int GAP = 10;
 	private static final int STEP = CARD_W + GAP;
 	private static final int PAD = 18;
@@ -349,66 +351,81 @@ public final class TimelineScreen extends Screen {
 		graphics.disableScissor();
 	}
 
+	/** 原版成就条目的外框：1px 黑边 + 深灰底，选中时描边换成高亮色 */
+	private void drawAdvancementFrame(GuiGraphicsExtractor graphics, int x, int y,
+									  boolean marked, boolean hover) {
+		graphics.fill(x, y, x + CARD_W, y + CARD_H, marked ? BAR_FG : 0xFF000000);
+		graphics.fill(x + 1, y + 1, x + CARD_W - 1, y + CARD_H - 1,
+				hover ? 0xFF3A3A3A : 0xFF2B2B2B);
+	}
+
+	/** 左侧图标格，和成就页一样是一个 16×16 的方框 */
+	private void drawIconSlot(GuiGraphicsExtractor graphics, int x, int y, String glyph, int color) {
+		int ix = x + 6;
+		int iy = y + (CARD_H - ICON) / 2;
+		graphics.fill(ix, iy, ix + ICON, iy + ICON, 0xFF141414);
+		graphics.outline(ix, iy, ix + ICON, iy + ICON, 0xFF5A5A5A);
+		graphics.centeredText(this.font, glyph, ix + ICON / 2, iy + (ICON - this.font.lineHeight) / 2, color);
+	}
+
 	private void drawCard(GuiGraphicsExtractor graphics, int index, int x, int y, Track track) {
 		boolean current = track.playing();
 		String key = "q:" + track.requestId();
 		boolean marked = selected.contains(key);
 		boolean hover = hovered == index;
-		int bg = marked ? SELECTED : current ? CARD_CURRENT : hover ? CARD_HOVER : CARD_BG;
-		graphics.fill(x, y, x + CARD_W, y + CARD_H, bg);
-		graphics.outline(x, y, x + CARD_W, y + CARD_H, marked ? BAR_FG : PANEL_EDGE);
-		/* 正在播放的卡片左侧一条原版绿竖条：和「排队中」一眼区分开 */
-		if (current) graphics.fill(x, y, x + 2, y + CARD_H, BAR_FG);
 
-		String status = current
-				? txtPlaying
-				: String.format("%02d · %s", index + 1, txtQueued);
-		graphics.text(this.font, ellipsize(status, CARD_W - X_SIZE - 20), x + 8, y + 6,
-				current ? WHITE : GRAY);
-		graphics.text(this.font, ellipsize(nullToDash(track.title()), CARD_W - 16), x + 8, y + 20, WHITE);
-		graphics.text(this.font, ellipsize(nullToDash(track.artist()), CARD_W - 16), x + 8, y + 33, GRAY);
-		graphics.text(this.font, ellipsize(txtBy + " " + nullToDash(track.requester()),
-				CARD_W - 16), x + 8, y + 46, GRAY);
+		drawAdvancementFrame(graphics, x, y, marked, hover);
+		/* 正在播放：左侧一条绿条 + 绿色音符，和「排队中」一眼区分 */
+		if (current) graphics.fill(x + 1, y + 1, x + 3, y + CARD_H - 1, BAR_FG);
+		drawIconSlot(graphics, x, y, "♪", current ? BAR_FG : 0xFFB0B0B0);
 
 		AudioEngine engine = AudioEngine.get();
+		int tx = x + 6 + ICON + 4;
+		int maxW = x + CARD_W - X_SIZE - 8 - tx;
+		graphics.text(this.font, ellipsize(nullToDash(track.title()), maxW), tx, y + 6, WHITE);
+
+		String sub;
 		if (current) {
 			long elapsed = engine.currentTimeMs();
-			int barY = y + CARD_H - 17;
-			if (track.durationMs() > 0L) {
-				int barW = CARD_W - 16;
-				graphics.fill(x + 8, barY, x + 8 + barW, barY + 6, BAR_BG);
-				float ratio = Math.min(1f, Math.max(0f, (float) elapsed / (float) track.durationMs()));
-				graphics.fill(x + 8, barY, x + 8 + (int) (barW * ratio), barY + 6, BAR_FG);
-				graphics.text(this.font, formatTime(elapsed) + " / " + formatTime(track.durationMs()),
-						x + 8, y + CARD_H - 29, GRAY);
-			} else {
-				graphics.text(this.font, formatTime(elapsed), x + 8, y + CARD_H - 21, GRAY);
-			}
-		} else if (track.durationMs() > 0L) {
-			graphics.text(this.font, formatTime(track.durationMs()), x + 8, y + CARD_H - 21, DIM);
+			sub = formatTime(elapsed)
+					+ (track.durationMs() > 0L ? " / " + formatTime(track.durationMs()) : "")
+					+ " · " + nullToDash(track.requester());
+		} else {
+			sub = String.format("%02d", index + 1) + " · " + txtQueued
+					+ (track.durationMs() > 0L ? " · " + formatTime(track.durationMs()) : "")
+					+ " · " + nullToDash(track.requester());
+		}
+		graphics.text(this.font, ellipsize(sub, maxW), tx, y + 19, GRAY);
+
+		/* 当前播放的进度条压在卡片底边 */
+		if (current && track.durationMs() > 0L) {
+			int barW = CARD_W - 10;
+			float ratio = Math.min(1f, Math.max(0f, (float) engine.currentTimeMs() / (float) track.durationMs()));
+			graphics.fill(x + 5, y + CARD_H - 3, x + 5 + barW, y + CARD_H - 1, BAR_BG);
+			graphics.fill(x + 5, y + CARD_H - 3, x + 5 + (int) (barW * ratio), y + CARD_H - 1, BAR_FG);
 		}
 
-		int bx = x + CARD_W - X_SIZE - 5;
-		int by = y + 5;
+		int bx = x + CARD_W - X_SIZE - 4;
+		int by = y + 4;
 		graphics.fill(bx, by, bx + X_SIZE, by + X_SIZE, hoveringX(index) ? X_HOVER : X_BG);
 		graphics.centeredText(this.font, "×", bx + X_SIZE / 2, by + (X_SIZE - this.font.lineHeight) / 2, WHITE);
 	}
 
-	/** 历史卡片：和队列同款（同样的尺寸/排版），只是没有 × 按钮、状态写「已播完」 */
+	/** 历史卡片：和队列同一套成就条目样式，只是图标换成对勾、没有 × 按钮 */
 	private void drawHistoryCard(GuiGraphicsExtractor graphics, int index, int x, int y, PlayHistory.Entry entry) {
 		String key = "h:" + entry.requestId();
 		boolean marked = selected.contains(key);
 		boolean hover = hoveredHistory == index;
-		int bg = marked ? SELECTED : hover ? CARD_HOVER : CARD_BG;
-		graphics.fill(x, y, x + CARD_W, y + CARD_H, bg);
-		graphics.outline(x, y, x + CARD_W, y + CARD_H, marked ? BAR_FG : PANEL_EDGE);
 
-		graphics.text(this.font, ellipsize(formatClock(entry.playedAt()) + " · " + txtDone,
-				CARD_W - 16), x + 8, y + 6, GRAY);
-		graphics.text(this.font, ellipsize(nullToDash(entry.title()), CARD_W - 16), x + 8, y + 20, WHITE);
-		graphics.text(this.font, ellipsize(nullToDash(entry.artist()), CARD_W - 16), x + 8, y + 33, GRAY);
-		graphics.text(this.font, ellipsize(txtBy + " " + nullToDash(entry.requester()),
-				CARD_W - 16), x + 8, y + 46, GRAY);
+		drawAdvancementFrame(graphics, x, y, marked, hover);
+		drawIconSlot(graphics, x, y, "✓", 0xFF7A7A7A);
+
+		int tx = x + 6 + ICON + 4;
+		int maxW = x + CARD_W - 8 - tx;
+		graphics.text(this.font, ellipsize(nullToDash(entry.title()), maxW), tx, y + 6, 0xFFE0E0E0);
+		String sub = formatClock(entry.playedAt()) + " · " + txtBy + " "
+				+ nullToDash(entry.requester()) + " · " + txtDone;
+		graphics.text(this.font, ellipsize(sub, maxW), tx, y + 19, GRAY);
 	}
 
 	private static String tr(String key) {

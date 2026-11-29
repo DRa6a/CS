@@ -189,8 +189,8 @@ public final class MentionHighlight {
 					|| (i < codepoints.size() && heads.containsKey(starts[i]));
 			if (!cut) continue;
 			boolean withHead = start < codepoints.size() && heads.containsKey(starts[start]);
-			/* 有头像时丢掉 '@' 本身，渲染成「头像 + 名字」，和原版聊天头像一致 */
-			int from = start + (withHead ? 1 : 0);
+			/* 头像插在 '@' 前面，'@' 本身保留：「头像 @名字」 */
+			int from = start;
 			if (withHead) parts.add(headFor(heads.get(starts[start])));
 			if (from < i) {
 				StringBuilder part = new StringBuilder(i - from);
