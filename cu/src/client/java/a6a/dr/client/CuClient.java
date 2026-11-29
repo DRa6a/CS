@@ -9,6 +9,7 @@ import a6a.dr.cu.mention.MentionState;
 import a6a.dr.cu.mention.WebOnlineRegistry;
 import a6a.dr.cu.net.Packets;
 import a6a.dr.cu.play.PlayApproval;
+import a6a.dr.cu.sound.CuSounds;
 import a6a.dr.cu.timeline.PlayHistory;
 import a6a.dr.cu.timeline.TimelineScreen;
 import net.fabricmc.api.ClientModInitializer;
@@ -28,6 +29,7 @@ public class CuClient implements ClientModInitializer {
 
 	@Override
 	public void onInitializeClient() {
+		CuSounds.register();
 		config = CuConfig.load();
 		PlayHistory.load();
 		AudioEngine.get().init(config);

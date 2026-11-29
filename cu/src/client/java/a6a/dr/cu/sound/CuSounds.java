@@ -1,5 +1,7 @@
 package a6a.dr.cu.sound;
 
+import net.minecraft.core.Registry;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.sounds.SoundEvent;
 
@@ -20,6 +22,15 @@ public final class CuSounds {
 	public static final SoundEvent MENTION = SoundEvent.createVariableRangeEvent(MENTION_ID);
 
 	private CuSounds() {
+	}
+
+	/**
+	 * 注册内置提示音。必须在客户端初始化阶段调用：
+	 * 光有 {@code assets/cu/sounds.json} 不够，SoundEvent 没进注册表时播放会报
+	 * {@code Unable to play empty soundEvent: cu:mention}。
+	 */
+	public static void register() {
+		Registry.register(BuiltInRegistries.SOUND_EVENT, MENTION_ID, MENTION);
 	}
 
 	/** 把配置里的声音 id 解析成可播放的事件 */
