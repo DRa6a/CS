@@ -604,14 +604,14 @@
   /* 图片只失败一次就不再重试：网易封面 / 外站头像带第三方 Referer 时通常被防盗链拦掉，
      onerror 反复触发 + DOM 重建会让整页一直在重试同一批坏图，这是滚动卡顿的主要来源。 */
   var failedImages = Object.create(null);
-  /* 失败分两档：先换服务端代理再试一次（封面直连被防盗链挡住时走这条），
-     代理也失败才彻底放弃，避免整页反复重试同一批坏图。 */
+  /* 失败分两档：先换备用地址再试一次（代理 ↔ 直连互为备份），
+     备用也失败才彻底放弃，避免整页反复重试同一批坏图。 */
   SI.imageFailed = function (img) {
     if (!img) return;
-    var proxy = img.getAttribute('data-proxy');
-    if (proxy) {
-      img.removeAttribute('data-proxy');
-      img.src = proxy;
+    var backup = img.getAttribute('data-backup');
+    if (backup) {
+      img.removeAttribute('data-backup');
+      img.src = backup;
       return;
     }
     try { failedImages[img.dataset.origin || img.src] = true; } catch (e) {}
@@ -647,16 +647,16 @@
      一份图吃掉「一次下行 + 一次上行」。公网部署时这部分是上行带宽的大头。
      这里改成直连 CDN（<img> 不受 CORS 限制），只在被防盗链/浏览器策略挡掉时
      才退回同源代理，所以功能不会缺图。 */
-  /* 封面直连的作用范围：
-     - 默认「只有外部部署（config.js 填了 SI_API_BASE）才直连」；
-       模组自带网页仍走原来的同源代理，行为与改动前完全一致 —— 这条路线是
-       当初为了绕开防盗链特意加的，不在这里擅自翻掉。
-     - 想强制开/关，在 config.js 里写 window.SI_DIRECT_COVERS = true / false。 */
+  /* 封面取图策略：
+     - 默认**服务端同源代理**（服务器缓存 + 统一 Referer，最稳，外站防盗链/跨站策略都挡不住）；
+     - 代理失败才退回 CDN 直连（`data-direct`），多一层保底，避免整片空白；
+     - 想让封面全部走直连（省服务器上行）就在 config.js 里写
+       window.SI_DIRECT_COVERS = true，这时顺序反过来：直连优先、代理兜底。 */
   SI.directCovers = (function () {
     if (typeof window !== 'undefined' && typeof window.SI_DIRECT_COVERS === 'boolean') {
       return window.SI_DIRECT_COVERS;
     }
-    return !!CONFIG_BASE;
+    return false;
   })();
 
   /* https 页面上的 http 外站图属于混合内容，会被直接拦掉；先升级成 https 再试 */
@@ -666,14 +666,21 @@
     return 'https://' + s.slice(7);
   }
 
-  /* 封面专用属性：直连地址 + 一份代理地址备用（由 imageFailed 消费） */
+  /* 封面专用属性：主地址 + 一份备用地址（由 imageFailed 消费）。
+     默认「代理优先、直连兜底」；SI_DIRECT_COVERS=true 时反过来。 */
   SI.coverAttrs = function (url) {
     var real = toPageScheme(url);
-    var direct = !!SI.directCovers && /^https?:\/\//i.test(real);
-    var proxy = direct ? SI.imageProxy(real) : '';
-    var src = direct ? real : SI.imageProxy(real);
-    return ' src="' + SI.esc(src) + '" decoding="async" referrerpolicy="no-referrer"' +
-      (proxy ? ' data-proxy="' + SI.esc(proxy) + '"' : '') +
+    var usable = /^https?:\/\//i.test(real);
+    if (!usable) {
+      return ' src="' + SI.esc(SI.imageProxy(real)) + '" decoding="async"' +
+        ' data-origin="' + SI.esc(url) + '" onerror="SI.imageFailed(this)"';
+    }
+    var directUrl = real;
+    var proxyUrl = SI.imageProxy(real);
+    var primary = SI.directCovers ? directUrl : proxyUrl;
+    var backup = SI.directCovers ? proxyUrl : directUrl;
+    return ' src="' + SI.esc(primary) + '" decoding="async" referrerpolicy="no-referrer"' +
+      ' data-backup="' + SI.esc(backup) + '"' +
       ' data-origin="' + SI.esc(url) + '"' +
       ' onerror="SI.imageFailed(this)"';
   };

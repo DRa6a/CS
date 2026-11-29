@@ -1041,6 +1041,12 @@ public final class WebServer {
 		List<Long> ids = new ArrayList<>(songs.size());
 		for (MusicService.Song song : songs) ids.add(song.id());
 		Map<Long, MusicService.Resolved> resolved = SiCore.music().resolveUrls(ids, cookie);
+		/* 开了外部解析（解析服务可用 + 音源允许 external/auto）时，列表里的网易云试听、
+		   甚至完全没地址的歌，都不算「听不了」——真正播放前会走 /api/resolve 拿完整音源。
+		   列表本身不做解析，避免一页 30 首把第三方接口打爆。 */
+		ExternalSource extSource = SiCore.external();
+		boolean externalReady = extSource != null && extSource.enabled()
+				&& !"netease".equals(config.musicSource);
 		for (MusicService.Song song : songs) {
 			MusicService.Resolved state = resolved.get(song.id());
 			/* 试听判定要多看一层：接口自称的 trial，或者返回时长明显短于歌曲本身
@@ -1050,8 +1056,8 @@ public final class WebServer {
 						&& state.timeMs() * 5L < song.durationMs() * 4L));
 			String playState = state == null ? "UNKNOWN"
 					: state.needLogin() ? "LOGIN"
-					: trial ? "TRIAL"
-					: state.playable() ? "OK" : "NONE";
+					: trial ? (externalReady ? "OK" : "TRIAL")
+					: state.playable() ? "OK" : (externalReady ? "OK" : "NONE");
 			JsonObject item = new JsonObject();
 			item.addProperty("id", song.id());
 			item.addProperty("name", song.name());

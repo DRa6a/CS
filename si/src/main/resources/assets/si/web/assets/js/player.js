@@ -96,15 +96,18 @@
   }
 
   /**
-   * 取一个真正能播的地址：列表里的 url 可能是「30 秒试听」（song.trial），
-   * 这时先问服务端按需解析一次——用的就是点歌那套 external → netease 顺序，
-   * 拿到全曲再播；解析不到才退回列表里的地址（至少还能听试听）。
+   * 取一个真正能播的地址：**每次播放都先问一次服务端**（/api/resolve），
+   * 服务端按配置的音源顺序走 external → netease，与点歌完全一致。
+   *
+   * <p>所以「开了解析就所有播放都走解析」这件事由服务端决定，前端不再自己判断
+   * 是不是试听。解析不到（没开解析 / 第三方挂了）才退回列表里的地址，
+   * 至少还能听 30 秒试听，不会变成「点不响」。</p>
    *
    * @returns Promise<{url: string, source: string, trial: boolean}>
    */
   SI.webResolve = function (song) {
     var fallback = (song && song.url) || '';
-    if (!song || !song.id || !song.trial) {
+    if (!song || !song.id) {
       return Promise.resolve({ url: fallback, source: '', trial: false });
     }
     var path = '/api/resolve?id=' + encodeURIComponent(song.id);
@@ -114,15 +117,17 @@
     return SI.api(path, { auth: true, etag: false }).then(function (r) {
       var d = (r && r.data) || {};
       if (d.url && d.playable !== false) {
+        /* 拿到的还是原来的试听地址：说明服务端也没解析出完整音源 */
+        var sameAsTrial = d.url === fallback && !!song.trial;
         return {
           url: d.url,
-          source: d.source === 'external' ? '解析服务' : '网易云',
-          trial: false
+          source: sameAsTrial ? '' : (d.source === 'external' ? '解析服务' : '网易云'),
+          trial: sameAsTrial
         };
       }
-      return { url: fallback, source: '', trial: !!fallback };
+      return { url: fallback, source: '', trial: !!(song && song.trial) };
     }).catch(function () {
-      return { url: fallback, source: '', trial: !!fallback };
+      return { url: fallback, source: '', trial: !!(song && song.trial) };
     });
   };
 
