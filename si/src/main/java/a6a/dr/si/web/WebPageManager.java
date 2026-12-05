@@ -188,6 +188,8 @@ public final class WebPageManager {
 			connection.setRequestProperty("User-Agent", "Si-Web-Updater/1");
 			int code = connection.getResponseCode();
 			if (code >= 200 && code < 300) {
+				// 只信明确声明算法的头。GitHub Raw 的 ETag 也是 64 位十六进制，
+				// 但它是对象 ETag，不是文件 SHA-256，误用会导致校验必然失败。
 				String[] candidates = {
 						connection.getHeaderField("X-Checksum-Sha256"),
 						connection.getHeaderField("X-Web-Sha256"),
@@ -401,14 +403,17 @@ public final class WebPageManager {
 		return null;
 	}
 
+	/** 只接受显式带 sha256 前缀的 ETag，普通 ETag 不能当文件哈希用 */
 	private static String etagHash(String header) {
 		if (header == null) return null;
 		String value = header.trim();
 		if (value.startsWith("W/")) value = value.substring(2).trim();
 		if (value.length() >= 2 && value.startsWith("\"") && value.endsWith("\"")) {
-			return value.substring(1, value.length() - 1);
+			value = value.substring(1, value.length() - 1);
 		}
-		return value;
+		String lower = value.toLowerCase(Locale.ROOT);
+		if (lower.startsWith("sha256-") || lower.startsWith("sha256:")) return value.substring(7);
+		return null;
 	}
 
 	private static String hashOf(String text) {
