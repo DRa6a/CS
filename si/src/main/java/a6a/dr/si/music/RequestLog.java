@@ -43,6 +43,8 @@ public final class RequestLog {
 		public String target;
 		public String title;
 		public String artist;
+		/** 点歌时前端带的专辑封面地址；手填直链时为空 */
+		public String cover = "";
 		/** 实际推给客户端的音频地址（可能经过解析） */
 		public String url;
 		/** 解析前的地址：网易云歌曲页或玩家手填的直链 */

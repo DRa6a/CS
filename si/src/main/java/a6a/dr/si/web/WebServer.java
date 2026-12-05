@@ -1467,6 +1467,9 @@ public final class WebServer {
 		entry.target = broadcast ? "" : targetName;
 		entry.title = title;
 		entry.artist = artist;
+		// 封面只在点歌时带一次，网页队列/历史不用等歌被搜到才显示
+		String cover = str(body, "cover");
+		entry.cover = cover.startsWith("http://") || cover.startsWith("https://") ? cover : "";
 		entry.url = url;
 		entry.songId = songId;
 		entry.durationMs = durationMs;
@@ -1547,6 +1550,7 @@ public final class WebServer {
 			item.addProperty("songId", entry.songId);
 			item.addProperty("title", entry.title);
 			item.addProperty("artist", entry.artist);
+			item.addProperty("cover", entry.cover == null ? "" : entry.cover);
 			item.addProperty("state", entry.state);
 			item.addProperty("message", entry.message);
 			item.addProperty("playing", entry.playing);

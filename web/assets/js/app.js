@@ -147,7 +147,7 @@
     if (Date.now() < SI.cooldownUntil) { SI.toast('刚点过一首，等几秒再点～', 'warn'); return false; }
     try {
       var body = { id: Number(song.id) || 0, name: song.name || '', artist: song.artist || '',
-                url: song.url || '', target: target || 'self',
+                cover: song.cover || '', url: song.url || '', target: target || 'self',
                 /* 时长给 Cu 画只读进度条；解析前的链接服务端会按 id 还原 */
                 duration: Number(song.duration) || 0 };
       /* 解析默认关闭：开启后才按 parseBase 决定 external / auto，否则跟随服务器 */
@@ -949,10 +949,14 @@
     });
 
     function setOnline(d) {
-      var n = (d && d.server && d.server.online) || 0;
+      /* /api/me 是 server.online；WS 的 players 快照把 online 放在根上 */
+      var n = d && d.server && typeof d.server.online === 'number' ? d.server.online
+        : (d && typeof d.online === 'number' ? d.online : 0);
       setHTML('#onlineHint', n + ' 人在线');
     }
     SI.onScoped('connected', setOnline);
+    /* 有人进服/离服时 WS 会推 players，在线人数立即更新，不用等 30 秒轮询 */
+    SI.onScoped('ws:players', setOnline);
     try {
       var me = await SI.api('/api/me');
       setOnline(me.data);
@@ -1215,6 +1219,9 @@
     refreshConn();
     /* 在不在服里是会变的：进服 / 退服后这里要跟着变，不用手动刷新 */
     SI.poll('conn', function () { return refreshConn(); }, 15000);
+    SI.onScoped('ws:players', function (d) {
+      setHTML('#onlineCount', esc(d && typeof d.online === 'number' ? d.online : 0));
+    });
   }
 
   /* ============================================================ 接口调试台（高级） */

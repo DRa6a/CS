@@ -495,7 +495,8 @@
     if (!host) return;
     var wp = SI.webPlayerState ? SI.webPlayerState() : { song: null, playing: false, volume: .7 };
     var useWeb = !!wp.song;
-    var song = useWeb ? wp.song : (serverCur ? { name: serverCur.title, artist: serverCur.artist } : null);
+    var song = useWeb ? wp.song
+      : (serverCur ? { name: serverCur.title, artist: serverCur.artist, cover: serverCur.cover } : null);
 
     if (!song) {
       if (sideKey !== '__empty__') {
@@ -616,7 +617,7 @@
         stateHtml = '<span class="badge">已播完</span>';
       }
       return '<div class="hist-item">' +
-        SI.cover({ name: e.title, artist: e.artist }, 'sm') +
+        SI.cover({ name: e.title, artist: e.artist, cover: e.cover }, 'sm') +
         '<div class="grow"><div class="n">' + SI.esc(e.title) + '</div>' +
         '<div class="m">' + SI.esc(e.artist || '') + '</div>' +
         '<div class="m dim">' + fromTo(e) + '</div></div>' +
