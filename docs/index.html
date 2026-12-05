@@ -244,8 +244,8 @@
       <span>纯静态 · 单文件 · 可随意改</span>
     </div>
     <div class="conn">
-      <label for="baseUrl">服务地址</label>
-      <input id="baseUrl" class="mono" style="width: 240px" placeholder="http://127.0.0.1:8765" spellcheck="false">
+      <label for="baseUrl">服务地址（由控制台链接指定）</label>
+      <input id="baseUrl" class="mono" style="width: 240px" placeholder="http://127.0.0.1:8765" spellcheck="false" readonly>
       <button id="btnHealth" class="ghost">测试连接</button>
       <span id="healthPill" class="pill">未连接</span>
     </div>
@@ -690,7 +690,10 @@
   async function restore() {
     // 支持带参数预填：index.html?api=http://mc.example.com:8765
     const fromQuery = new URLSearchParams(location.search).get('api');
-    if (fromQuery) localStorage.setItem(LS.base, fromQuery.trim().replace(/\/+$/, ''));
+    // 只认控制台链接里带的服务地址；没有参数时用上次部署/推导的地址，页面里不能改
+    if (fromQuery && /^https?:\/\//i.test(fromQuery)) {
+      localStorage.setItem(LS.base, fromQuery.trim().replace(/\/+$/, ''));
+    }
     $('baseUrl').value = localStorage.getItem(LS.base) || guessBase();
     $('username').value = localStorage.getItem(LS.name) || '';
     const cached = localStorage.getItem(LS.user);
@@ -1303,12 +1306,7 @@
   $('password').addEventListener('keydown', (e) => { if (e.key === 'Enter') login(); });
   $('btnLogout').onclick = logout;
 
-  $('baseUrl').addEventListener('change', () => {
-    const value = base();
-    if (value) localStorage.setItem(LS.base, value); else localStorage.removeItem(LS.base);
-    $('baseUrl').value = value;
-    health();
-  });
+  /* 服务地址只读：不提供在页面上修改的入口 */
 
   $('btnTokenToggle').onclick = () => {
     const input = $('tokenView');

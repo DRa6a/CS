@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.logging.Logger;
+import java.util.zip.GZIPOutputStream;
 
 /**
  * 内嵌 WebSocket 服务（RFC6455，只用 JDK 自带的类，不引第三方依赖）。
@@ -246,11 +247,14 @@ public final class WsHub {
 		// 握手完成后恢复阻塞读：WebSocket 可能长时间没有上行帧
 		socket.setSoTimeout(0);
 
-		Client client = new Client(socket, session);
+		// 新网页在 /ws 上带 c=gzip，声明自己会解压；老网页收不到压缩帧，行为不变
+		boolean gzip = "gzip".equalsIgnoreCase(request.query.get("c"));
+		Client client = new Client(socket, session, gzip);
 		clients.add(client);
 		try {
 			sendFrame(client, 0x1, ("{\"type\":\"hello\",\"startedAt\":" + source.startedAt()
-					+ ",\"serverTime\":" + System.currentTimeMillis() + "}").getBytes(StandardCharsets.UTF_8));
+					+ ",\"serverTime\":" + System.currentTimeMillis() + ",\"gzip\":" + gzip + "}")
+					.getBytes(StandardCharsets.UTF_8));
 			readFrames(client);
 		} finally {
 			clients.remove(client);
@@ -289,6 +293,14 @@ public final class WsHub {
 					String previous = client.last.put(kind, json);
 					if (previous != null && previous.equals(json)) continue;
 					String message = "{\"type\":\"" + kind + "\",\"data\":" + json + "}";
+					byte[] payload = message.getBytes(StandardCharsets.UTF_8);
+					if (client.gzip && payload.length >= 2048) {
+						byte[] packed = gzip(payload);
+						if (packed != null && packed.length < payload.length) {
+							message = "{\"type\":\"" + kind + "\",\"gz\":\""
+									+ Base64.getEncoder().encodeToString(packed) + "\"}";
+						}
+					}
 					sendFrame(client, 0x1, message.getBytes(StandardCharsets.UTF_8));
 				} catch (Exception e) {
 					LOG.fine("推送 " + kind + " 快照失败: " + e);
@@ -397,16 +409,30 @@ public final class WsHub {
 		}
 	}
 
+	private static byte[] gzip(byte[] data) {
+		try {
+			ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(1024, data.length / 3));
+			try (GZIPOutputStream gzip = new GZIPOutputStream(out, 8192)) {
+				gzip.write(data);
+			}
+			return out.toByteArray();
+		} catch (IOException e) {
+			return null;
+		}
+	}
+
 	private final class Client {
 		final Socket socket;
 		final SessionStore.Session session;
 		final OutputStream out;
+		final boolean gzip;
 		final Map<String, String> last = new ConcurrentHashMap<>();
 
-		Client(Socket socket, SessionStore.Session session) throws IOException {
+		Client(Socket socket, SessionStore.Session session, boolean gzip) throws IOException {
 			this.socket = socket;
 			this.session = session;
 			this.out = socket.getOutputStream();
+			this.gzip = gzip;
 		}
 
 		void close() {

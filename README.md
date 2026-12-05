@@ -21,7 +21,7 @@ git clone https://github.com/DRa6a/CS.git
 > 后续会持续加功能，接口、配置项、数据格式都可能随需求调整，**不保证向后兼容**。
 > 仓库以源码为准，`dist/` 里是当前可用版本的快照 jar。
 
-两个 Fabric 模组：**Si** 跑在服务端（内置网页 + 账号 + 推送），**Cu** 跑在客户端（收请求、下载、解码、播放）。
+两个 Fabric 模组：**Si** 跑在服务端（下载部署网页 + 账号 + 推送），**Cu** 跑在客户端（收请求、下载、解码、播放）。
 
 > **2.0.0 主要变化**
 >
@@ -141,6 +141,8 @@ git clone https://github.com/DRa6a/CS.git
 ```json
 {
   "enabled": true,
+  "serveBuiltinPage": true,
+  "pageDownloadUrl": "",
   "bindAddress": "0.0.0.0",
   "port": 8765,
   "displayUrl": "",
@@ -154,7 +156,9 @@ git clone https://github.com/DRa6a/CS.git
   "admins": ["DRa6a"],
   "avatarUrl": "https://littleskin.cn/avatar/player/{name}?size=96",
   "neteaseLogin": true,
-  "corsOrigins": ["*"],
+  "trustedOriginCheck": true,
+  "corsOrigins": [],
+  "trustedOrigins": [],
   "tokenAuth": true,
   "eventsEnabled": true,
   "eventTypes": ["chat", "web", "join", "quit", "death", "command"],
@@ -170,12 +174,38 @@ git clone https://github.com/DRa6a/CS.git
 
 - `avatarUrl`：玩家头像模板，支持 `{name}` `{uuid}`，默认取 **LittleSkin**（`littleskin.cn`）；留空则不显示头像，也可以换成 `https://mc-heads.net/avatar/{name}/96` 之类
 - `neteaseLogin`：是否允许玩家在网页绑定自己的网易云账号（绑定后能播 VIP 歌）
-- `corsOrigins`：允许哪些外部网页调用接口。`["*"]` 放行任意站点（默认，方便自己写页面）；留空只允许同源；也可以写死具体来源 `["https://me.github.io"]`。本地双击打开的 html 来源是字符串 `null`，需要时把它写进列表
+- `serveBuiltinPage`：是否在配置端口上提供网页（API 始终提供）。模组 jar 不再带网页文件，关掉后静态路径只给提示
+- `pageDownloadUrl`：网页 zip 压缩包的下载地址。留空表示使用本地已部署文件；首次运行或 `config/si/web-pages/` 缺文件时异步下载，开服时若地址变化会先用 HEAD 的 `X-Checksum-Sha256` / `Digest` / SHA-256 形式的 ETag，或 `<地址>.sha256` 小文件比对哈希，一致就不下载整包。下载进度、哈希和部署结果都会打到终端，下载不阻塞游戏
+- `trustedOriginCheck`：**默认开启**，REST 和 WebSocket 都只接受来自 `displayUrl` 控制台地址的请求；关掉才退回旧版「按同源/白名单」行为。旧配置里的 `["*"]` 默认值会在升级时自动收敛为「只信任控制台地址」
+- `corsOrigins`：允许哪些外部网页调用接口。默认空（只有控制台地址）；写具体来源如 `["https://me.github.io"]` 可放行外置页，`["*"]` 表示任意站点。本地双击打开的 html 来源是字符串 `null`，需要时把它写进列表
+- `trustedOrigins`：允许连接 `/ws` 的额外来源，默认空（只有控制台地址），格式同上。鉴权仍走 token / Cookie，这里只挡跨站建连
 - `tokenAuth`：允许 `Authorization: Bearer <token>` 鉴权。跨站页面带不上 HttpOnly Cookie，外部接入靠这个；关掉等于禁止外部网页接入
 - `eventsEnabled`：事件流总开关，关掉后 `/api/events` 恒为空
 - `eventTypes`：记录哪些事件，可选 `chat`（游戏聊天）、`web`（网页消息）、`join`（进服）、`quit`（离服）、`death`（死亡）、`command`（执行命令）。不想暴露玩家执行的命令，把 `command` 删掉就行
 - `eventHistorySize`：事件环形缓冲保留多少条（50~5000，默认 400），只在内存里，重启清空
 - `fallbackEnabled` / `fallbackUrlTemplate` / `fallbackJsonField`：备用音源，见下
+
+### 网页文件从哪来
+
+网页源码放在仓库根目录 `web/`，**不再打进模组 jar**。自己托管时：
+
+```bash
+# 方式一：普通网页包
+python tools/pack-web.py            # 生成 dist/si-web.zip 和 dist/si-web.zip.sha256
+# 方式二：主题包（带 theme.json 元数据，适合多套网页切换）
+python tools/pack-theme.py default --name "默认主题" --repo DRa6a/CS --branch main
+# 产物在 themes/default/：si-web.zip、si-web.zip.sha256、theme.json
+```
+
+把 zip 和 `.sha256` 传到任意静态托管（或直接提交到 GitHub 仓库），再把下载地址填进 `si.json` 的 `pageDownloadUrl`。仓库已带第一个主题包 [`themes/default`](themes/default/theme.json)，可直接用：
+
+```json
+"pageDownloadUrl": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/default/si-web.zip"
+```
+
+服务端会优先读同目录的 `si-web.zip.sha256` 判断是否需要下载；GitHub Raw 或 jsDelivr 都适用。也可以 `node tools/export-web.js <目标目录> [服务器地址]` 导出到静态站。服务端把下载到的包解压部署到 `config/si/web-pages/`，所有页面都由同一套 `/api/*` 接口驱动。网页目录没有正确文件且没有下载地址时，终端会提示，打开部署地址也会看到提示页，但游戏照常运行、API 照常可用。
+
+登录页不再提供服务器地址输入框：服务器地址只由控制台链接的 `?api=<服务器地址>` 参数（或部署时写入的 `web/assets/js/config.js`）决定。`/si url` 和进服提示给出的就是带 `?api=` 的控制台链接。
 
 ### 备用音源（可选）
 
@@ -292,7 +322,7 @@ git clone https://github.com/DRa6a/CS.git
 
 ## 六、网页接口（开放 API）
 
-内置网页和外部页面用的是**同一套 JSON 接口**，`/api/*` 全部对外开放，方便自己写前端。
+部署网页和外部页面用的是**同一套 JSON 接口**，`/api/*` 全部对外开放，方便自己写前端。超过 1KB 的 JSON 响应在浏览器声明 `Accept-Encoding: gzip` 时会自动压缩；WebSocket 大快照帧由网页在 `/ws?c=gzip` 协商后压缩，老页面仍收明文。
 
 ### 鉴权
 
@@ -300,7 +330,7 @@ git clone https://github.com/DRa6a/CS.git
 
 | 方式 | 适用场景 |
 | --- | --- |
-| Cookie `si_session` | 内置网页自己用（HttpOnly + SameSite=Lax，跨站带不出去） |
+| Cookie `si_session` | 同源部署网页自己用（HttpOnly + SameSite=Lax，跨站带不出去） |
 | `Authorization: Bearer <token>` | **外部页面推荐**，token 来自登录响应 |
 | `?token=<token>` | 没法加请求头的场景（`<img>`、简单调试），会出现在日志里，别长期用 |
 
@@ -320,7 +350,7 @@ curl -s http://127.0.0.1:8765/api/login \
 外部页面和接口不同源时，浏览器会先发 `OPTIONS` 预检。服务端已经处理：
 
 - `OPTIONS /api/*` 回 `204`，带 `Access-Control-Allow-Methods` / `Allow-Headers`（`Authorization, Content-Type, If-None-Match`）/ `Max-Age`
-- 普通响应带 `Access-Control-Allow-Origin`，来源是否放行由 `si.json` 的 `corsOrigins` 决定
+- 普通响应带 `Access-Control-Allow-Origin`。默认只允许 `displayUrl` 控制台地址，额外来源要写进 `si.json` 的 `corsOrigins` / `trustedOrigins`；`trustedOriginCheck: false` 才会退回旧行为
 - 回显具体来源时会带 `Vary: Origin`；`*` 时按规范不回显凭据（所以外部接入必须用 token，不能用 Cookie）
 - 公网页面访问内网地址时，Chrome 的私有网络限制也一并放行
 
@@ -328,8 +358,8 @@ curl -s http://127.0.0.1:8765/api/login \
 
 仓库里的 [`docs/index.html`](docs/index.html) 是一个**零依赖单文件**示例：连接测试、登录取 token、在线玩家、搜歌点歌、直链点歌、记录轮询、发消息、游戏内对话、请求日志（含「复制为 curl」）。双击打开、丢到自己服务器、或部署到 GitHub Pages 都能用。
 
-- 地址栏支持预填：`index.html?api=http://mc.example.com:8765`
-- 服务地址、token、用户名都存在浏览器 `localStorage`，换页面不用重新登录
+- 地址栏支持预填：`index.html?api=http://mc.example.com:8765`，页面内不再提供修改服务地址的输入框
+- token、用户名存在浏览器 `localStorage`，换页面不用重新登录
 - 想改成自己的样子，直接改 CSS/JS 就行——页面里每个请求都是独立的 `fetch`，没有框架依赖
 
 **部署到 GitHub Pages 要注意两点**（跟静态托管本身无关，是浏览器的规矩）：
@@ -337,7 +367,7 @@ curl -s http://127.0.0.1:8765/api/login \
 1. **混合内容**：Pages 是 HTTPS，如果点歌台还是 `http://`，浏览器会直接拦掉请求。要么给点歌台套一层 TLS（Nginx/Caddy 反代、Cloudflare Tunnel 都行），要么把页面放在 HTTP 环境里用。
 2. **私有网络**：HTTPS 的公网页面访问 `192.168.x.x` 这类内网地址会被 Chrome 的 Private Network Access 拦。要么走公网域名，要么本机/内网打开页面。
 
-Pages 开法：仓库 Settings → Pages → Source 选 `Deploy from a branch`，分支 `main`、目录 `/docs`，保存后访问 `https://<用户名>.github.io/CS/`。记得把该来源加进 `corsOrigins`（或保持 `"*"`）。
+Pages 开法：仓库 Settings → Pages → Source 选 `Deploy from a branch`，分支 `main`、目录 `/docs`，保存后访问 `https://<用户名>.github.io/CS/`。记得把 `https://<用户名>.github.io` 加进 `corsOrigins` 和 `trustedOrigins`，默认只信任控制台地址。
 
 ### 接口表
 

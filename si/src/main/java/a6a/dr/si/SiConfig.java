@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 配置文件：config/si.json
@@ -25,12 +26,21 @@ public final class SiConfig {
 	/** 是否启用内嵌网页服务 */
 	public boolean enabled = true;
 	/**
-	 * 是否提供模组自带的内置点歌台页面（index.html / app.css / app.js）。
+	 * 是否在本机端口上提供点歌台页面（index.html / app.css / app.js）。
 	 *
-	 * <p>关掉后 {@code /} 等静态路径直接 404，只保留 {@code /api/*}；
-	 * 适合使用外置网页（如 {@code si-console/}）接入的场景。</p>
+	 * <p>模组不再自带网页文件。页面由 {@link #pageDownloadUrl} 下载到
+	 * {@code config/si/web-pages/} 后由本服务部署。关掉后静态路径只给提示，
+	 * 仍然保留 {@code /api/*}。</p>
 	 */
 	public boolean serveBuiltinPage = true;
+	/**
+	 * 点歌台网页压缩包（zip）下载地址。留空表示不自动下载，使用本地已部署的文件。
+	 *
+	 * <p>首次运行或 {@code config/si/web-pages/} 缺少必要文件时下载；每次开服
+	 * 检查地址是否变化。地址变化时优先用 HEAD 的 X-Checksum-Sha256 / Digest /
+	 * ETag，或 {@code <地址>.sha256} 小文件读取远端哈希，一致就不下载整包。</p>
+	 */
+	public String pageDownloadUrl = "";
 	/** 监听地址，0.0.0.0 表示所有网卡 */
 	public String bindAddress = "0.0.0.0";
 	/** 监听端口（需要在防火墙/安全组放行） */
@@ -104,25 +114,31 @@ public final class SiConfig {
 	public String musicSource = "netease";
 
 	/**
-	 * 允许哪些外部网页调用 /api/*（CORS 白名单）。
-	 *
-	 * <p>填 {@code "*"} 表示任意站点都可以接入，适合个人定制页面；留空则只允许同源页面。
-	 * 也可以写具体来源，如 {@code "https://mc.example.com"}，本机双击打开的 html 文件
-	 * 来源是字符串 {@code "null"}，需要时把它也加进列表。</p>
+	 * 是否启用可信请求来源检查。默认开启：REST 和 WebSocket 都只接受来自
+	 * {@link #displayUrl} 所指控制台地址的请求，外加下面两个白名单里显式列出的来源。
+	 * 只有明确关掉它，才会退回老版本「未列出即按同源」的行为。
 	 */
-	public List<String> corsOrigins = new ArrayList<>(List.of("*"));
+	public boolean trustedOriginCheck = true;
 	/**
-	 * WebSocket 的可信来源域名（Origin 校验），默认 {@code ["*"]} 放行任意来源。
+	 * 允许哪些外部网页调用 /api/*（CORS 白名单）。默认空，只有控制台地址能读响应。
+	 *
+	 * <p>填 {@code "*"} 表示任意站点都可以接入，适合个人定制页面；也可以写具体来源，
+	 * 如 {@code "https://mc.example.com"}，本机双击打开的 html 文件来源是字符串
+	 * {@code "null"}，需要时把它也加进列表。</p>
+	 */
+	public List<String> corsOrigins = new ArrayList<>();
+	/**
+	 * WebSocket 的可信来源域名（Origin 校验）。默认空，只放行控制台地址。
 	 *
 	 * <p>和 {@link #corsOrigins} 是两套独立配置：corsOrigins 管的是浏览器能不能读
 	 * REST 响应（HTTP 层），trustedOrigins 管的是谁可以连 {@code /ws}（长连接层）。
-	 * 这里写 {@code []} 表示只放行同源或没有 Origin 的请求；写具体域名则精确匹配
-	 * （结尾斜杠会自动去掉），例如 {@code "https://mc.example.com"}。</p>
+	 * 写具体域名则精确匹配（结尾斜杠会自动去掉），例如 {@code "https://mc.example.com"}；
+	 * 写 {@code "*"} 表示放行任意来源。</p>
 	 *
 	 * <p>注意：WebSocket 鉴权仍然走会话（token / Cookie），这里只挡跨站建立连接，
 	 * 不能代替登录。</p>
 	 */
-	public List<String> trustedOrigins = new ArrayList<>(List.of("*"));
+	public List<String> trustedOrigins = new ArrayList<>();
 	/** 被封禁的玩家是否禁止登录网页/控制台；关掉后封禁只影响游戏内，不挡网页 */
 	public boolean blockBannedFromConsole = true;
 	/**
@@ -164,6 +180,12 @@ public final class SiConfig {
 						config.displayUrl = legacy.getAsString();
 					}
 				}
+				// 安全默认值升级：旧配置里 ["*"] 是历史默认值而不是用户显式放行，
+				// 升级后收敛为「只信任控制台地址」。用户自己填过的具体域名不受影响。
+				if (!raw.has("trustedOriginCheck")) {
+					if (wildcardOnly(config.corsOrigins)) config.corsOrigins = new ArrayList<>();
+					if (wildcardOnly(config.trustedOrigins)) config.trustedOrigins = new ArrayList<>();
+				}
 			} catch (Exception e) {
 				Si.LOGGER.warn("读取 si.json 失败，将使用默认配置", e);
 			}
@@ -172,6 +194,30 @@ public final class SiConfig {
 		// 写回一次，老的 publicUrl 键就自然消失了
 		config.save();
 		return config;
+	}
+
+	private static boolean wildcardOnly(List<String> origins) {
+		return origins != null && origins.size() == 1 && "*".equals(origins.get(0));
+	}
+
+	/**
+	 * 控制台地址对应的 Origin（scheme://host[:port]）。没配 displayUrl 时返回空串，
+	 * 调用方用请求自己的 Host 头作为同源依据。
+	 */
+	public String consoleOrigin() {
+		String value = displayUrl == null ? "" : displayUrl.trim();
+		if (value.isEmpty()) return "";
+		if (!value.contains("://")) value = "http://" + value;
+		try {
+			java.net.URI uri = java.net.URI.create(value);
+			String host = uri.getHost();
+			if (host == null) return "";
+			String scheme = uri.getScheme() == null ? "http" : uri.getScheme().toLowerCase(Locale.ROOT);
+			return scheme + "://" + host.toLowerCase(Locale.ROOT)
+					+ (uri.getPort() > 0 ? ":" + uri.getPort() : "");
+		} catch (Exception e) {
+			return "";
+		}
 	}
 
 	private void normalize() {
@@ -186,6 +232,7 @@ public final class SiConfig {
 		if (admins == null) admins = new ArrayList<>();
 		if (serverName == null || serverName.isBlank()) serverName = "我的世界服务器";
 		if (displayUrl == null) displayUrl = "";
+		if (pageDownloadUrl == null) pageDownloadUrl = "";
 		if (avatarUrl == null) avatarUrl = "";
 		if (fallbackUrlTemplate == null) fallbackUrlTemplate = "";
 		if (fallbackJsonField == null) fallbackJsonField = "";

@@ -16,6 +16,7 @@ import a6a.dr.si.music.RequestLog;
 import a6a.dr.si.net.SiNetworking;
 import a6a.dr.si.player.OnlineRegistry;
 import a6a.dr.si.player.SiJoinHandler;
+import a6a.dr.si.web.WebPageManager;
 import a6a.dr.si.web.WebServer;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -47,6 +48,8 @@ public class Si implements ModInitializer {
 	public void onInitialize() {
 		Path dir = FabricLoader.getInstance().getConfigDir().resolve("si");
 		SiConfig config = SiConfig.load();
+		// 网页文件不再打进 jar：先按本地目录判断状态，开服时再异步检查/下载
+		WebPageManager pages = new WebPageManager(config);
 
 		SiCore.init(
 				config,
@@ -76,7 +79,9 @@ public class Si implements ModInitializer {
 				return;
 			}
 			try {
-				WebServer web = new WebServer(SiCore.config());
+				// 下载和游戏进程并行，不阻塞开服；网页没准备好时 API 照常工作
+				pages.startAsync();
+				WebServer web = new WebServer(SiCore.config(), pages);
 				web.start();
 				SiCore.web = web;
 				LOGGER.info("点歌台已启动：{}", SiCore.baseUrl());

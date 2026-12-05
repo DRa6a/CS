@@ -53,17 +53,19 @@
      没有 token 时先弹登录门。 */
   function autoConnect() {
     var api = SI.param('api'), token = SI.param('token'), user = SI.param('user');
-    if (api) {
-      var patch = { baseUrl: api };
+    /* 服务器地址只认控制台链接里的 http(s) 地址；登录页不再提供输入框 */
+    if (api && /^https?:\/\//i.test(api)) {
+      var patch = { baseUrl: api.replace(/\/+$/, '') };
       if (token) patch.token = token;
       if (user) patch.username = user;
       SI.set(patch);
     }
+    SI.lockBaseUrl();
   }
 
   /* -------------------------------------------------- 登录门
-     真实模式下没有 token 时全屏拦住，填地址 / 游戏名 / 密码登录。
-     登录成功刷新页面，让各页面带着 token 重新初始化。 */
+     真实模式下没有 token 时全屏拦住，只填游戏名 / 网页密码登录。
+     服务器地址来自控制台链接（?api=）或页面部署配置，登录后不可修改。 */
   var authResolve;
   SI.authReady = new Promise(function (resolve) { authResolve = resolve; });
 
@@ -87,10 +89,9 @@
             '<span class="brand-mark">' + svg('sakura') + '</span>' +
             '<div><h1>连接服务器</h1><p class="card-sub">用游戏名和网页密码登录</p></div>' +
           '</div>' +
-          '<div class="field" style="margin-top:22px"><label for="authApi">服务器地址</label>' +
-            '<input class="input mono" id="authApi" placeholder="http://127.0.0.1:8765" autocomplete="off">' +
-          '</div>' +
-          '<div class="field"><label for="authName">游戏里的名字</label>' +
+          '<div class="small dim" style="margin-top:22px;word-break:break-all">服务器地址由控制台链接指定：' +
+            SI.esc(SI.apiBase()) + '</div>' +
+          '<div class="field" style="margin-top:14px"><label for="authName">游戏里的名字</label>' +
             '<input class="input" id="authName" placeholder="你的 Minecraft 名字" autocomplete="username">' +
           '</div>' +
           '<div class="field"><label for="authPwd">网页密码</label>' +
@@ -101,8 +102,7 @@
         '</div>' +
       '</div>';
 
-    var apiEl = SI.qs('#authApi'), nameEl = SI.qs('#authName'), pwdEl = SI.qs('#authPwd');
-    if (apiEl) apiEl.value = SI.apiBase();
+    var nameEl = SI.qs('#authName'), pwdEl = SI.qs('#authPwd');
     if (nameEl) nameEl.value = SI.state.username || '';
     if (pwdEl) pwdEl.value = '';
     if (message) SI.qs('#authMsg').innerHTML = '<div class="msg error">' + SI.esc(message) + '</div>';
@@ -114,14 +114,13 @@
     }
 
     async function submit() {
-      var url = String(apiEl && apiEl.value || '').trim().replace(/\/+$/, '');
       var name = String(nameEl && nameEl.value || '').trim();
       var pwd = String(pwdEl && pwdEl.value || '');
-      if (!url || !name || !pwd) { fail('把地址、名字和密码都填一下'); return; }
+      if (!name || !pwd) { fail('把名字和密码都填一下'); return; }
       var btn = SI.qs('#authSubmit');
       gateBusy(btn, true, '连接中…');
       try {
-        await SI.login({ url: url, username: name, password: pwd });
+        await SI.login({ username: name, password: pwd });
         var msg = SI.qs('#authMsg');
         if (msg) msg.innerHTML = '<div class="msg info">连上了，正在进入…</div>';
         setTimeout(function () { location.reload(); }, 450);
@@ -730,7 +729,8 @@
     opts = opts || {};
     if (!PAGE_FILES[page] || page === currentPage || navigating) return;
     var main = SI.qs('main.wrap');
-    if (!main) { location.href = PAGE_FILES[page]; return; }
+    /* 整页跳转也要带上 ?api=/token，否则会丢掉控制台指定的服务器 */
+    if (!main) { location.href = PAGE_FILES[page] + (location.search || ''); return; }
 
     navigating = true;
     var prev = currentPage;
@@ -762,7 +762,7 @@
       SI.emit('page', page);
     } catch (e) {
       /* 取不到页面（file:// / 服务异常）：老老实实整页跳转 */
-      location.href = PAGE_FILES[page];
+      location.href = PAGE_FILES[page] + (location.search || '');
       return;
     } finally {
       navigating = false;

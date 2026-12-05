@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#FBEFF5">
 <meta name="referrer" content="no-referrer">
-<link rel="icon" href="assets/favicon.svg?v=51" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.svg?v=52" type="image/svg+xml">
 <script>
 /* 在样式表之前把主题落到 <html> 上，深色用户刷新时不会先闪一帧浅色 */
 (function () {
@@ -20,7 +20,7 @@
 })();
 </script>
 <title>设置 · 点歌台</title>
-<link rel="stylesheet" href="assets/css/app.css?v=51">
+<link rel="stylesheet" href="assets/css/app.css?v=52">
 <style>
 /* 脚本下载前就能看到的静态加载层：网络慢时不会白屏 */
 #bootStatic{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#FBEFF5;color:#4A3540;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -68,12 +68,11 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
       </section>
 
       <details class="accordion" id="connectAccordion">
-        <summary>切换服务器 / 账号</summary>
+        <summary>切换账号</summary>
         <div class="accordion-body">
-          <div class="field" style="margin-top:16px">
-            <label for="apiUrl">服务器地址</label>
-            <input class="input" id="apiUrl" placeholder="http://127.0.0.1:8765">
-          </div>
+          <p class="card-sub" style="margin:16px 0 12px;line-height:1.7">
+            服务器地址由控制台链接指定，登录后不可在这里修改。当前：<b id="currentApiBase">读取中…</b>
+          </p>
           <div class="field">
             <label for="loginName">游戏里的名字</label>
             <input class="input" id="loginName" placeholder="你的 Minecraft 名字" autocomplete="off">
@@ -209,10 +208,10 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 <div id="toast-host"></div>
 <div id="modalHost"></div>
 
-<script src="assets/js/config.js?v=51"></script>
-<script src="assets/js/core.js?v=51"></script>
-<script src="assets/js/player.js?v=51"></script>
-<script src="assets/js/shell.js?v=51"></script>
-<script src="assets/js/app.js?v=51"></script>
+<script src="assets/js/config.js?v=52"></script>
+<script src="assets/js/core.js?v=52"></script>
+<script src="assets/js/player.js?v=52"></script>
+<script src="assets/js/shell.js?v=52"></script>
+<script src="assets/js/app.js?v=52"></script>
 </body>
 </html>

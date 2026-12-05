@@ -1097,22 +1097,22 @@
     var btnLogout = $('#btnLogout');
     if (btnLogout) btnLogout.addEventListener('click', async function () {
       await SI.logout();
-      location.href = 'index.html';
+      location.href = 'index.html' + (location.search || '');
     });
 
-    var apiUrl = $('#apiUrl'), loginName = $('#loginName'), loginPwd = $('#loginPwd');
-    if (apiUrl) apiUrl.value = SI.state.baseUrl || 'http://127.0.0.1:8765';
+    var currentApi = $('#currentApiBase');
+    if (currentApi) currentApi.textContent = SI.apiBase();
+    var loginName = $('#loginName'), loginPwd = $('#loginPwd');
     if (loginName) loginName.value = SI.state.username || '';
     var btnConnect = $('#btnConnect');
     if (btnConnect) btnConnect.addEventListener('click', async function () {
       var btn = this;
-      var url = apiUrl.value.trim().replace(/\/+$/, '');
       var name = loginName.value.trim(), pwd = loginPwd.value;
-      if (!url || !name || !pwd) { showMsg('#connectResult', '把地址、名字和密码都填一下', 'error'); return; }
+      if (!name || !pwd) { showMsg('#connectResult', '把名字和密码都填一下', 'error'); return; }
       busy(btn, true, '连接中…');
       try {
-        await SI.login({ url: url, username: name, password: pwd });
-        location.href = 'index.html';
+        await SI.login({ username: name, password: pwd });
+        location.href = 'index.html' + (location.search || '');
       } catch (e) {
         showMsg('#connectResult', friendly(e), 'error');
         busy(btn, false);

@@ -39,7 +39,7 @@ public final class SiJoinHandler {
 				.append(Component.literal("/si cancel").withStyle(ChatFormatting.YELLOW)));
 		player.sendSystemMessage(Component.literal("  ")
 				.append(Component.literal("网页点歌地址 ").withStyle(ChatFormatting.GRAY))
-				.append(SiNetworking.link(SiCore.baseUrl())));
+				.append(SiNetworking.link(SiCore.consoleUrl())));
 		if (!SiNetworking.canPlay(player)) {
 			player.sendSystemMessage(Component.literal("  ")
 					.append(Component.literal("提示：安装 Cu 客户端模组后才能在游戏里听到点歌")

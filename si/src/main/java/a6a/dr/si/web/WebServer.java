@@ -36,6 +36,8 @@ import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -54,6 +56,7 @@ import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Stream;
 import java.util.zip.CRC32;
 import java.util.zip.GZIPOutputStream;
 
@@ -80,6 +83,7 @@ public final class WebServer {
 	);
 
 	private final SiConfig config;
+	private final WebPageManager pages;
 	private final HttpServer http;
 	private final WsHub ws;
 	private final ExecutorService pool;
@@ -87,6 +91,8 @@ public final class WebServer {
 	/** 预压好的 gzip 版本，省得每次请求现压 */
 	private final Map<String, byte[]> gzipped = new ConcurrentHashMap<>();
 	private final Map<String, String> etags = new ConcurrentHashMap<>();
+	/** 网页目录被替换后版本号变化，自动重新加载静态资源 */
+	private volatile long assetsVersion = -1L;
 	private final Map<String, Long> cooldowns = new ConcurrentHashMap<>();
 	private final Map<String, Long> messageCooldowns = new ConcurrentHashMap<>();
 	private final Map<String, Deque<Long>> loginAttempts = new ConcurrentHashMap<>();
@@ -96,10 +102,11 @@ public final class WebServer {
 	private record QrEntry(String owner, long expiresAt) {
 	}
 
-	public WebServer(SiConfig config) throws IOException {
+	public WebServer(SiConfig config, WebPageManager pages) throws IOException {
 		this.config = config;
+		this.pages = pages;
 		this.webSettings = new WebSettingsStore(SiConfig.file().getParent().resolve("si").resolve("web-settings.json"));
-		loadAssets();
+		refreshAssets();
 		// HttpServer 绑在回环的随机端口，外层 WsHub 在配置的端口上转发：
 		// 普通请求交给 HttpServer，/ws 升级请求由 WsHub 自己处理，对外仍是一个端口。
 		InetSocketAddress internal = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
@@ -177,19 +184,23 @@ public final class WebServer {
 
 			@Override
 			public boolean originAllowed(String origin, String host) {
-				if (origin == null || origin.isBlank()) return true;
 				List<String> allowed = config.trustedOrigins == null ? List.of() : config.trustedOrigins;
-				for (String entry : allowed) {
-					if ("*".equals(entry)) return true;
-				}
-				if (allowed.isEmpty()) {
-					// 空列表：只放行同源（Host 头），不区分 http/https
-					String lower = origin.toLowerCase(Locale.ROOT);
+				if (!config.trustedOriginCheck) {
+					// 老行为：显式白名单或同源（不区分 http/https）
+					if (origin == null || origin.isBlank()) return true;
+					for (String entry : allowed) if ("*".equals(entry)) return true;
+					String lower = normalizeOrigin(origin);
 					String expected = host == null ? "" : host.toLowerCase(Locale.ROOT);
-					return lower.equals("http://" + expected) || lower.equals("https://" + expected);
+					if (lower.equals("http://" + expected) || lower.equals("https://" + expected)) return true;
+					for (String entry : allowed) if (normalizeOrigin(entry).equals(lower)) return true;
+					return false;
 				}
+				// 新默认：只信任控制台地址 + 显式列出的可信来源
+				String probe = origin == null || origin.isBlank() ? originFromHost(host) : origin;
+				if (probe.isEmpty()) return false;
+				if (matchesOrigin(probe, host)) return true;
 				for (String entry : allowed) {
-					if (entry.equalsIgnoreCase(origin)) return true;
+					if ("*".equals(entry) || matchesConfiguredOrigin(probe, entry)) return true;
 				}
 				return false;
 			}
@@ -220,35 +231,41 @@ public final class WebServer {
 		};
 	}
 
-	/** 内置点歌台的文件清单（与 si-console 保持一致，嵌套资源也要显式列出） */
-	private static final List<String> BUILTIN_ASSETS = List.of(
-			"index.html", "chat.html", "settings.html", "api.html",
-			"assets/css/app.css", "assets/favicon.svg",
-			"assets/js/config.js", "assets/js/core.js", "assets/js/player.js",
-			"assets/js/shell.js", "assets/js/app.js");
-
-	private void loadAssets() {
-		if (!config.serveBuiltinPage) return;
-		for (String name : BUILTIN_ASSETS) {
-			try (InputStream in = WebServer.class.getResourceAsStream("/assets/si/web/" + name)) {
-				if (in == null) {
-					Si.LOGGER.error("缺少网页资源: {}", name);
-					continue;
-				}
-				byte[] data = in.readAllBytes();
-				assets.put(name, data);
-				etags.put(name, etagOf(data));
-				// 文本资源启动时就压好，之后每次请求直接吐 gzip
-				if (compressible(name)) {
-					byte[] small = gzip(data);
-					if (small != null && small.length < data.length) {
-						gzipped.put(name, small);
+	/**
+	 * 从外部部署目录加载网页文件。下载任务替换目录后版本号会变，
+	 * 下一次静态请求就会自动重新加载，不用重启服务器。
+	 */
+	private void refreshAssets() {
+		if (assetsVersion == pages.version()) return;
+		long version = pages.version();
+		Map<String, byte[]> fresh = new java.util.HashMap<>();
+		Map<String, byte[]> freshGzip = new java.util.HashMap<>();
+		Map<String, String> freshEtags = new java.util.HashMap<>();
+		if (pages.ready()) {
+			try (Stream<Path> walk = Files.walk(pages.dir())) {
+				for (Path path : walk.filter(Files::isRegularFile).toList()) {
+					String name = pages.dir().relativize(path).toString().replace('\\', '/');
+					byte[] data = Files.readAllBytes(path);
+					fresh.put(name, data);
+					freshEtags.put(name, etagOf(data));
+					// 文本资源加载时就压好，之后每次请求直接吐 gzip
+					if (compressible(name)) {
+						byte[] small = gzip(data);
+						if (small != null && small.length < data.length) freshGzip.put(name, small);
 					}
 				}
-			} catch (IOException e) {
-				Si.LOGGER.error("读取网页资源失败: {}", name, e);
+			} catch (Exception e) {
+				Si.LOGGER.warn("读取点歌台网页文件失败", e);
 			}
 		}
+		assets.clear();
+		assets.putAll(fresh);
+		gzipped.clear();
+		gzipped.putAll(freshGzip);
+		etags.clear();
+		etags.putAll(freshEtags);
+		assetsVersion = version;
+		if (pages.ready()) Si.LOGGER.info("网页文件已加载：{} 个", fresh.size());
 	}
 
 	private static boolean compressible(String name) {
@@ -320,7 +337,7 @@ public final class WebServer {
 	private void applyCors(HttpExchange exchange) {
 		String origin = exchange.getRequestHeaders().getFirst("Origin");
 		if (origin == null || origin.isBlank()) return;
-		String allowed = allowedOrigin(origin);
+		String allowed = allowedOrigin(origin, exchange.getRequestHeaders().getFirst("Host"));
 		if (allowed == null) return;
 		exchange.getResponseHeaders().set("Access-Control-Allow-Origin", allowed);
 		if (!"*".equals(allowed)) {
@@ -340,7 +357,16 @@ public final class WebServer {
 	}
 
 	/** 命中白名单就返回要写进响应头的值（{@code *} 或原样回显来源），否则 null */
-	private String allowedOrigin(String origin) {
+	private String allowedOrigin(String origin, String host) {
+		if (config.trustedOriginCheck) {
+			// 默认只允许控制台地址（没配 displayUrl 时按请求 Host 的同源判断）
+			if (config.consoleOrigin().isEmpty() ? matchesOrigin(origin, host)
+					: matchesConfiguredOrigin(origin, config.consoleOrigin())) return origin;
+			List<String> trusted = config.trustedOrigins == null ? List.of() : config.trustedOrigins;
+			for (String entry : trusted) {
+				if ("*".equals(entry) || matchesConfiguredOrigin(origin, entry)) return origin;
+			}
+		}
 		List<String> origins = config.corsOrigins;
 		if (origins == null || origins.isEmpty()) return null;
 		for (String entry : origins) {
@@ -348,20 +374,72 @@ public final class WebServer {
 		}
 		for (String entry : origins) {
 			// 本地文件（file://）的 Origin 是字符串 "null"，白名单里写 null 即可放行
-			if (entry.equalsIgnoreCase(origin)) return origin;
+			if (normalizeOrigin(entry).equals(normalizeOrigin(origin))) return origin;
 		}
 		return null;
 	}
 
+	private static String normalizeOrigin(String origin) {
+		if (origin == null) return "";
+		String value = origin.trim();
+		while (value.endsWith("/")) value = value.substring(0, value.length() - 1);
+		return value.toLowerCase(Locale.ROOT);
+	}
+
+	private static String originFromHost(String host) {
+		return host == null || host.isBlank() ? "" : "http://" + host.trim();
+	}
+
+	/** 请求来源是否等于控制台地址；displayUrl 没填时按 Host 头视为同源。 */
+	private boolean matchesOrigin(String origin, String host) {
+		String configured = config.consoleOrigin();
+		if (!configured.isEmpty()) return matchesConfiguredOrigin(origin, configured);
+		// 没配 displayUrl：按 Host 头判断同源，不区分 http/https（HTTPS 反代也能用）
+		String value = normalizeOrigin(origin);
+		int schemeEnd = value.indexOf("://");
+		if (schemeEnd < 0) return false;
+		String expected = host == null || host.isBlank() ? "" : host.trim().toLowerCase(Locale.ROOT);
+		return expected.equals(value.substring(schemeEnd + 3));
+	}
+
+	/**
+	 * 来源与配置值比较：完整 scheme://host:port 精确匹配；配置里没写端口时，
+	 * 同 scheme + 同主机即视为匹配（兼容只填域名或 IP 的 displayUrl）。
+	 */
+	private static boolean matchesConfiguredOrigin(String origin, String configured) {
+		String a = normalizeOrigin(origin), b = normalizeOrigin(configured);
+		if (a.isEmpty() || b.isEmpty() || "null".equals(a)) return a.equals(b);
+		if (a.equals(b)) return true;
+		try {
+			java.net.URI ua = java.net.URI.create(a), ub = java.net.URI.create(b);
+			if (ua.getHost() == null || ub.getHost() == null) return false;
+			if (!ua.getHost().equalsIgnoreCase(ub.getHost())) return false;
+			String as = ua.getScheme() == null ? "http" : ua.getScheme().toLowerCase(Locale.ROOT);
+			String bs = ub.getScheme() == null ? "http" : ub.getScheme().toLowerCase(Locale.ROOT);
+			return as.equals(bs) && ub.getPort() < 0;
+		} catch (Exception e) {
+			return false;
+		}
+	}
+
 	private void handleStatic(HttpExchange exchange, String path) throws IOException {
 		if (!config.serveBuiltinPage) {
-			// 内置网页已关闭：只提供 /api/*，页面交给外置点歌台
-			byte[] text = "内置网页已关闭，请使用外置点歌台。".getBytes(StandardCharsets.UTF_8);
-			exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
-			exchange.sendResponseHeaders(404, text.length);
-			try (OutputStream out = exchange.getResponseBody()) {
-				out.write(text);
-			}
+			// 网页服务已关闭：只提供 /api/*，页面交给外置点歌台
+			sendText(exchange, 404, "点歌台网页服务已在 si.json 中关闭，API 仍可使用。");
+			return;
+		}
+		refreshAssets();
+		if (!pages.ready() || assets.isEmpty()) {
+			// 没有正确网页文件也不阻塞游戏：给出明确提示，API 照常可用
+			String html = "<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\">"
+					+ "<title>点歌台网页尚未就绪</title><body style=\"font:16px/1.8 system-ui;padding:48px;"
+					+ "max-width:720px;margin:auto;color:#eee;background:#18181c;border-radius:16px\">"
+					+ "<h1>点歌台网页尚未就绪</h1><p>服务器 API 已启动，但网页文件还没有部署成功。</p>"
+					+ "<p>状态：" + escapeHtml(pages.status()) + "</p>"
+					+ "<p>请在 si.json 中配置 <code>pageDownloadUrl</code> 指向网页 zip 压缩包，"
+					+ "或把网页文件放到 <code>config/si/web-pages/</code>。</p>"
+					+ "<p>下载与游戏并行进行，完成后刷新本页面即可。</p></body></html>";
+			sendText(exchange, 503, html, "text/html; charset=utf-8");
 			return;
 		}
 		String name = switch (path) {
@@ -378,12 +456,7 @@ public final class WebServer {
 		}
 		byte[] data = assets.get(name);
 		if (data == null) {
-			byte[] text = "404 Not Found".getBytes(StandardCharsets.UTF_8);
-			exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
-			exchange.sendResponseHeaders(404, text.length);
-			try (OutputStream out = exchange.getResponseBody()) {
-				out.write(text);
-			}
+			sendText(exchange, 404, "404 Not Found");
 			return;
 		}
 
@@ -460,6 +533,8 @@ public final class WebServer {
 		body.addProperty("allowBroadcast", config.allowBroadcast);
 		body.addProperty("musicSource", config.musicSource);
 		body.addProperty("externalMusicEnabled", SiCore.external() != null && SiCore.external().enabled());
+		body.addProperty("pageReady", pages.ready());
+		body.addProperty("pageStatus", pages.status());
 		// 老字段保留在顶层；新网页从 server.startedAt 读启动时间戳
 		body.add("server", serverPayload());
 		JsonArray auth = new JsonArray();
@@ -1823,10 +1898,45 @@ public final class WebServer {
 		return object;
 	}
 
+	/** 小段纯文本/HTML 响应（网页未就绪提示、404 等）。 */
+	private static void sendText(HttpExchange exchange, int status, String text) throws IOException {
+		sendText(exchange, status, text, "text/plain; charset=utf-8");
+	}
+
+	private static void sendText(HttpExchange exchange, int status, String text, String type) throws IOException {
+		byte[] data = text.getBytes(StandardCharsets.UTF_8);
+		exchange.getResponseHeaders().set("Content-Type", type);
+		exchange.sendResponseHeaders(status, data.length);
+		try (OutputStream out = exchange.getResponseBody()) {
+			out.write(data);
+		}
+	}
+
+	private static String escapeHtml(String text) {
+		if (text == null) return "";
+		return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+				.replace("\"", "&quot;").replace("'", "&#39;");
+	}
+
+	/** JSON 压缩阈值：小于这个体积 gzip 反而得不偿失 */
+	private static final int JSON_GZIP_THRESHOLD = 1024;
+
+	/**
+	 * 写出 JSON。浏览器会自动带 Accept-Encoding，超过 1KB 就 gzip，
+	 * 前端代码完全不用改；ETag 仍按未压缩字节算，304 行为不受影响。
+	 */
 	private void sendJson(HttpExchange exchange, int status, JsonObject body) throws IOException {
 		byte[] data = GSON.toJson(body).getBytes(StandardCharsets.UTF_8);
 		exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
 		exchange.getResponseHeaders().set("Cache-Control", "no-store");
+		if (data.length >= JSON_GZIP_THRESHOLD && acceptsGzip(exchange)) {
+			byte[] packed = gzip(data);
+			if (packed != null && packed.length < data.length) {
+				exchange.getResponseHeaders().set("Content-Encoding", "gzip");
+				exchange.getResponseHeaders().add("Vary", "Accept-Encoding");
+				data = packed;
+			}
+		}
 		exchange.sendResponseHeaders(status, data.length);
 		try (OutputStream out = exchange.getResponseBody()) {
 			out.write(data);
@@ -1861,11 +1971,19 @@ public final class WebServer {
 		String etag = etagOf(data);
 		exchange.getResponseHeaders().set("ETag", etag);
 		exchange.getResponseHeaders().set("Cache-Control", "no-cache");
+		exchange.getResponseHeaders().add("Vary", "Accept-Encoding");
 		if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
 			exchange.sendResponseHeaders(304, -1);
 			return;
 		}
 		exchange.getResponseHeaders().set("Content-Type", "application/json; charset=utf-8");
+		if (data.length >= JSON_GZIP_THRESHOLD && acceptsGzip(exchange)) {
+			byte[] packed = gzip(data);
+			if (packed != null && packed.length < data.length) {
+				exchange.getResponseHeaders().set("Content-Encoding", "gzip");
+				data = packed;
+			}
+		}
 		exchange.sendResponseHeaders(200, data.length);
 		try (OutputStream out = exchange.getResponseBody()) {
 			out.write(data);

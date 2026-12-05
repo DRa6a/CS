@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#FBEFF5">
 <meta name="referrer" content="no-referrer">
-<link rel="icon" href="assets/favicon.svg?v=51" type="image/svg+xml">
+<link rel="icon" href="assets/favicon.svg?v=52" type="image/svg+xml">
 <script>
 /* 在样式表之前把主题落到 <html> 上，深色用户刷新时不会先闪一帧浅色 */
 (function () {
@@ -19,8 +19,8 @@
   } catch (e) {}
 })();
 </script>
-<title>接口调试台 · 点歌台</title>
-<link rel="stylesheet" href="assets/css/app.css?v=51">
+<title>聊天 · 点歌台</title>
+<link rel="stylesheet" href="assets/css/app.css?v=52">
 <style>
 /* 脚本下载前就能看到的静态加载层：网络慢时不会白屏 */
 #bootStatic{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#FBEFF5;color:#4A3540;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
@@ -33,7 +33,7 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 @keyframes bs-slide{0%{transform:translateX(-110%)}100%{transform:translateX(260%)}}
 </style>
 </head>
-<body data-page="api">
+<body data-page="chat">
 <div id="bootStatic" aria-live="polite">
   <div class="bs-card">
     <div class="bs-title">点歌台</div>
@@ -45,39 +45,23 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 <header class="app-header" id="appHeader"></header>
 
 <main class="wrap">
-  <div class="api-layout">
-    <section class="card solid" style="padding:14px">
-      <div class="card-title" style="padding:0 8px 10px">接口清单 <span class="dim small" id="epCount"></span></div>
-      <div class="ep-list" id="epList"></div>
-    </section>
-
-    <div class="stack">
-      <section class="card solid">
-        <div class="section-head" style="margin-bottom:6px">
-          <h2 id="epTitle">选一个接口</h2><span class="spacer"></span><span class="badge" id="epMethod">—</span>
-        </div>
-        <p class="card-sub" id="epDesc">从左边挑一个，改好参数就能试。</p>
-        <div class="divider"></div>
-        <div id="epParams"></div>
-        <div class="field" style="margin-top:14px">
-          <label for="epBody">请求内容（JSON）</label>
-          <textarea class="textarea mono" id="epBody" spellcheck="false"></textarea>
-        </div>
-        <div class="row wrap" style="margin-top:16px;gap:8px">
-          <button class="btn btn-primary" id="btnSendApi">发请求</button>
-          <button class="btn btn-ghost" id="btnCurl">复制为 curl</button>
-          <button class="btn btn-ghost" id="btnCopyResp">复制响应</button>
-        </div>
-        <div class="small dim" style="margin-top:12px" id="apiMeta">—</div>
-        <pre class="code" id="apiResult" style="margin-top:10px">等待请求…</pre>
-      </section>
-
-      <section class="card solid">
-        <div class="section-head" style="margin-bottom:10px"><h2>最近的请求</h2><span class="spacer"></span><button class="btn btn-sm btn-ghost" id="btnClearLog">清空</button></div>
-        <div id="logList"></div>
-      </section>
+  <section class="card solid feed-panel">
+    <div class="section-head">
+      <h2>服务器信息</h2>
+      <span class="hint" id="onlineHint"></span>
+      <span class="hint" id="feedCount"></span>
+      <span class="spacer"></span>
+      <button class="btn btn-sm btn-ghost" id="btnRefreshFeed">刷新</button>
+      <button class="btn btn-sm btn-ghost" id="btnExportFeed">导出</button>
     </div>
-  </div>
+    <div class="feed-more" id="feedMore" hidden></div>
+    <div class="feed-scroll" id="feedList"></div>
+    <div class="chat-compose">
+      <input class="input" id="chatInput" placeholder="说点什么…" maxlength="120" autocomplete="off">
+      <span class="small dim" id="msgCount">0 / 120</span>
+      <button class="btn btn-primary" id="btnSend">发送</button>
+    </div>
+  </section>
 </main>
 
 <nav class="bottom-nav" id="bottomNav"></nav>
@@ -85,10 +69,10 @@ html[data-theme="dark"] #bootStatic{background:#1E1321;color:#F3E9EE}
 <div id="toast-host"></div>
 <div id="modalHost"></div>
 
-<script src="assets/js/config.js?v=51"></script>
-<script src="assets/js/core.js?v=51"></script>
-<script src="assets/js/player.js?v=51"></script>
-<script src="assets/js/shell.js?v=51"></script>
-<script src="assets/js/app.js?v=51"></script>
+<script src="assets/js/config.js?v=52"></script>
+<script src="assets/js/core.js?v=52"></script>
+<script src="assets/js/player.js?v=52"></script>
+<script src="assets/js/shell.js?v=52"></script>
+<script src="assets/js/app.js?v=52"></script>
 </body>
 </html>

@@ -99,6 +99,8 @@
   var SYNC_KEYS = ['theme', 'fontScale', 'feedFilter', 'chatPageSize', 'localCache',
     'parseEnabled', 'parseBase', 'parseMode'];
   var suppressSync = false;
+  /* 服务器地址只能由控制台链接 / 部署配置决定，页面登录后不可再改 */
+  var baseUrlLocked = false;
   /* /api/me.server.parse 的服务器默认值（不随设置同步上传） */
   SI.parseDefault = { enabled: false, base: '', mode: 'auto', proxyBase: '' };
 
@@ -106,6 +108,11 @@
     try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
   };
   SI.set = function (patch) {
+    if (baseUrlLocked && patch && Object.prototype.hasOwnProperty.call(patch, 'baseUrl')
+        && patch.baseUrl !== state.baseUrl) {
+      patch = Object.assign({}, patch);
+      delete patch.baseUrl;
+    }
     Object.assign(state, patch);
     SI.save();
     /* 改了同步字段就 800ms 防抖上传；拉取时由 suppressSync 避免回传 */
@@ -113,7 +120,14 @@
       return Object.prototype.hasOwnProperty.call(patch, k);
     })) SI.pushSettings();
   };
-  SI.reset = function () { Object.assign(state, DEFAULTS); SI.save(); };
+  SI.reset = function () {
+    var keep = baseUrlLocked ? state.baseUrl : null;
+    Object.assign(state, DEFAULTS);
+    if (keep) state.baseUrl = keep;
+    SI.save();
+  };
+  SI.lockBaseUrl = function () { baseUrlLocked = true; };
+  SI.baseUrlLocked = function () { return baseUrlLocked; };
   SI.apiBase = function () { return String(state.baseUrl || '').replace(/\/+$/, ''); };
 
   /* ------------------------------------------------------ startedAt 命名空间缓存
@@ -345,7 +359,21 @@
      连接后先收 hello（带 startedAt），随后 entries/chat/playing/players/events 推送。
      断线指数退避 1s→30s 重连；WS 不可用时轮询自动接管，两者不会并行发同一类请求。 */
   var ws = null, wsRetry = 0, wsTimer = null, wsStopped = false, wsConnecting = false;
+  var wsQueue = Promise.resolve();
   var WS_OPEN = 1, WS_CONNECTING = 0;
+
+  /* 服务端对大于 2KB 的快照帧做 gzip + Base64；老服务端仍发明文，这里两者都兼容 */
+  async function parseWsFrame(raw) {
+    var d = JSON.parse(raw);
+    if (d && d.gz && typeof DecompressionStream !== 'undefined') {
+      var binary = atob(d.gz);
+      var bytes = new Uint8Array(binary.length);
+      for (var i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+      var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      d = JSON.parse(await new Response(stream).text());
+    }
+    return d;
+  }
 
   function wsUrl() {
     var base = SI.apiBase();
@@ -356,6 +384,8 @@
       u.pathname = '/ws'; u.search = ''; u.hash = '';
       /* token 为空时同源 WebSocket 会自动带 Cookie，无需手动拼 */
       if (state.token) u.searchParams.set('token', state.token);
+      /* 声明浏览器能解压 gzip 帧；服务端只对大帧压缩，老网页收不到压缩帧 */
+      if (typeof DecompressionStream !== 'undefined') u.searchParams.set('c', 'gzip');
       return u.toString();
     } catch (e) {
       var proto = /^https:/i.test(base) ? 'wss:' : 'ws:';
@@ -386,15 +416,17 @@
       wsRetry = 0; wsConnecting = false;
       SI.emit('ws:status', 'open');
     };
+    /* 解压是异步的，用队列保证推送顺序不被打乱 */
     ws.onmessage = function (ev) {
-      var d;
-      try { d = JSON.parse(ev.data); } catch (e) { return; }
-      if (!d || !d.type) return;
-      if (d.type === 'hello') {
-        if (d.startedAt) SI.noteStartedAt(d.startedAt);
-        if (d.serverTime) SI.emit('ws:serverTime', d.serverTime);
-      }
-      SI.emit('ws:' + d.type, d.data);
+      wsQueue = wsQueue.then(function () { return parseWsFrame(ev.data); })
+        .then(function (d) {
+          if (!d || !d.type) return;
+          if (d.type === 'hello') {
+            if (d.startedAt) SI.noteStartedAt(d.startedAt);
+            if (d.serverTime) SI.emit('ws:serverTime', d.serverTime);
+          }
+          SI.emit('ws:' + d.type, d.data);
+        }).catch(function () {});
     };
     ws.onerror = function () { /* onclose 里统一处理重连 */ };
     ws.onclose = function () {

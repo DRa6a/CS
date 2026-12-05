@@ -1,0 +1,14 @@
+{
+  "id": "default",
+  "name": "默认主题",
+  "version": "2.1.3",
+  "author": "DRa6a",
+  "description": "Si 点歌台默认网页主题，用于验证主题包下载、哈希校验与部署",
+  "entry": "index.html",
+  "files": 11,
+  "size": 74238,
+  "sha256": "b6c7d03a50b7fc2fc5ab289d2b871d93450c0277914d64033e22fadbf31133c6",
+  "download": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/default/si-web.zip",
+  "checksum": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/default/si-web.zip.sha256",
+  "updatedAt": "2026-12-05"
+}

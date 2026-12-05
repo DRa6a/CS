@@ -70,6 +70,10 @@ public final class AudioEngine {
 	private static final char[] HEX = "0123456789abcdef".toCharArray();
 	/** 缓存清理最短间隔：每下一首就扫一遍目录太浪费 */
 	private static final long TRIM_INTERVAL_MS = 30_000L;
+	/** 淡入淡出按实际写进声卡的采样数计算，墙钟淡入会被设备缓冲吃掉，听感像突然出声 */
+	private static final float FADE_IN_MS = 220f;
+	private static final float FADE_OUT_MS = 260f;
+	private static final float SOFT_KNEE = 0.85f;
 
 	private static final AudioEngine INSTANCE = new AudioEngine();
 
@@ -97,8 +101,8 @@ public final class AudioEngine {
 	/** 只在渲染线程读写 */
 	private int quietTicks;
 	/** 复用的输出线路：每首歌都开关一次音频设备要几十毫秒，也容易让游戏音频抖一下 */
-	private SourceDataLine sharedLine;
-	private AudioFormat sharedFormat;
+	private volatile SourceDataLine sharedLine;
+	private volatile AudioFormat sharedFormat;
 
 	private AudioEngine() {
 	}
@@ -722,13 +726,24 @@ public final class AudioEngine {
 		return b0 == 0xFF && (b1 & 0xE0) == 0xE0;
 	}
 
+	/** 短采样缓冲转 16bit 小端 PCM 后写声卡，pcm 缓冲复用避免每帧分配 */
+	private static void writePcm(SourceDataLine line, short[] samples, int count, byte[] pcm) {
+		for (int i = 0, j = 0; i < count; i++, j += 2) {
+			short value = samples[i];
+			pcm[j] = (byte) value;
+			pcm[j + 1] = (byte) (value >> 8);
+		}
+		line.write(pcm, 0, count * 2);
+	}
+
 	private void playMp3(Path file, Job job) throws Exception {
 		try (InputStream raw = new BufferedInputStream(Files.newInputStream(file), 128 * 1024)) {
 			Bitstream bitstream = new Bitstream(raw);
 			Decoder decoder = new Decoder();
 			SourceDataLine line = null;
-			// 复用同一块 PCM 缓冲：原来每帧 new 一次（约 38 帧/秒），持续播放时一直在制造垃圾
+			PcmTail tail = null;
 			byte[] pcm = new byte[8192];
+			short[] staged = new short[2048];
 			try {
 				Header header;
 				while (!job.cancelled && (header = bitstream.readFrame()) != null) {
@@ -736,28 +751,36 @@ public final class AudioEngine {
 					awaitResume(line, job);
 					if (job.cancelled) break;
 					SampleBuffer samples = (SampleBuffer) decoder.decodeFrame(header, bitstream);
+					float sampleRate = decoder.getOutputFrequency();
+					int channels = decoder.getOutputChannels();
 					if (line == null) {
-						AudioFormat format = new AudioFormat(decoder.getOutputFrequency(), 16,
-								decoder.getOutputChannels(), true, false);
-						line = acquireLine(format);
+						line = acquireLine(new AudioFormat(sampleRate, 16, channels, true, false));
+						// 留最后一小段做淡出，避免歌曲末尾突然截断产生爆音
+						tail = new PcmTail(Math.max(1, (int) (sampleRate * FADE_OUT_MS / 1000f)) * channels);
 					}
 					short[] buffer = samples.getBuffer();
-					int length = samples.getBufferLength();
-					int bytes = length * 2;
-					if (pcm.length < bytes) pcm = new byte[bytes];
-					float gain = gain(job);
-					for (int i = 0, j = 0; i < length; i++, j += 2) {
-						int value = (int) (buffer[i] * gain);
-						if (value > 32767) value = 32767;
-						else if (value < -32768) value = -32768;
-						pcm[j] = (byte) value;
-						pcm[j + 1] = (byte) (value >> 8);
+					tail.push(buffer, samples.getBufferLength());
+					int ready = tail.ready();
+					while (ready > 0) {
+						int count = Math.min(ready, staged.length);
+						int written = tail.drain(staged, count, job, sampleRate, channels, false);
+						writePcm(line, staged, written, pcm);
+						ready -= written;
 					}
-					line.write(pcm, 0, bytes);
 					bitstream.closeFrame();
 				}
-				if (line != null && !job.cancelled) {
+				if (line != null && tail != null && !job.cancelled) {
 					awaitResume(line, job);
+					// 把保留的尾部按递减增益写完，收尾干净
+					float sampleRate = decoder.getOutputFrequency();
+					int channels = decoder.getOutputChannels();
+					int left = tail.size();
+					while (left > 0) {
+						int count = Math.min(left, staged.length);
+						int written = tail.drain(staged, count, job, sampleRate, channels, true);
+						writePcm(line, staged, written, pcm);
+						left -= written;
+					}
 					line.drain();
 				}
 			} finally {
@@ -774,12 +797,14 @@ public final class AudioEngine {
 			AudioFormat format = in.getFormat();
 			SourceDataLine line = acquireLine(format);
 			boolean pcm16 = format.getSampleSizeInBits() == 16 && !format.isBigEndian();
+			int channels = Math.max(1, format.getChannels());
+			float sampleRate = format.getSampleRate();
 			byte[] buffer = new byte[16 * 1024];
 			int n;
 			while (!job.cancelled && (n = in.read(buffer)) > 0) {
 				awaitResume(line, job);
 				if (job.cancelled) break;
-				if (pcm16) applyGain(buffer, n, gain(job));
+				if (pcm16) applyGain(buffer, n, job, sampleRate, channels);
 				line.write(buffer, 0, n);
 			}
 			if (!job.cancelled) {
@@ -789,22 +814,84 @@ public final class AudioEngine {
 		}
 	}
 
-	private static void applyGain(byte[] buffer, int length, float gain) {
+	/** 16bit PCM 增益：按帧计数淡入，四舍五入 + 软限幅，避免向零截断和硬削波失真 */
+	private void applyGain(byte[] buffer, int length, Job job, float sampleRate, int channels) {
 		for (int i = 0; i + 1 < length; i += 2) {
 			int value = (short) ((buffer[i] & 0xFF) | (buffer[i + 1] << 8));
-			value = (int) (value * gain);
-			if (value > 32767) value = 32767;
-			else if (value < -32768) value = -32768;
+			value = shape(Math.round(value * fadeGain(job, sampleRate, channels)));
 			buffer[i] = (byte) value;
 			buffer[i + 1] = (byte) (value >> 8);
+			job.writtenSamples++;
 		}
 	}
 
-	/** 开场 500ms 淡入，避免爆音 */
-	private float gain(Job job) {
-		long elapsed = System.currentTimeMillis() - job.startedAt;
-		float fade = Math.min(1f, Math.max(0f, elapsed / 500f));
-		return volume * fade;
+	/** 当前帧应有的增益（只做淡入，淡出由 PcmTail 负责） */
+	private float fadeGain(Job job, float sampleRate, int channels) {
+		float fadeFrames = sampleRate * FADE_IN_MS / 1000f;
+		float frames = job.writtenSamples / (float) channels;
+		return volume * (fadeFrames <= 0f ? 1f : Math.min(1f, frames / fadeFrames));
+	}
+
+	/**
+	 * 接近满刻度时用软拐点压缩而不是直接 clamp：
+	 * 0.85 以下完全线性，之上平滑趋近 ±1，去掉硬削波产生的刺耳高频。
+	 */
+	private static int shape(int value) {
+		float x = value / 32768f;
+		float a = Math.abs(x);
+		if (a > SOFT_KNEE) {
+			a = SOFT_KNEE + (1f - SOFT_KNEE)
+					* (float) Math.tanh((a - SOFT_KNEE) / (1f - SOFT_KNEE));
+			x = x < 0f ? -a : a;
+		}
+		int out = Math.round(x * 32767f);
+		return Math.max(-32768, Math.min(32767, out));
+	}
+
+	/**
+	 * 末尾 PCM 环形缓冲：播放时只吐出「除了最后 FADE_OUT_MS 之外」的采样，
+	 * 自然结束时再把留下的部分线性淡出到 0。
+	 */
+	private final class PcmTail {
+		private final short[] data;
+		private int head;
+		private int size;
+
+		PcmTail(int capacity) {
+			data = new short[Math.max(16, capacity)];
+		}
+
+		void push(short[] source, int count) {
+			for (int i = 0; i < count; i++) {
+				data[(head + size) % data.length] = source[i];
+				if (size < data.length) size++;
+				else head = (head + 1) % data.length;
+			}
+		}
+
+		int ready() {
+			return Math.max(0, size - data.length);
+		}
+
+		int size() {
+			return size;
+		}
+
+		/** count 必须不超过当前可吐出的采样数；返回实际写入 dst 的采样数 */
+		int drain(short[] dst, int count, Job job, float sampleRate, int channels, boolean fadeOut) {
+			int n = Math.min(count, size);
+			for (int i = 0; i < n; i++) {
+				short sample = data[(head + i) % data.length];
+				float gain = fadeOut ? Math.min(1f, (n - i) / (float) n)
+						: fadeGain(job, sampleRate, channels);
+				int value = shape(Math.round(sample * gain));
+				dst[i] = (short) value;
+				if (!fadeOut) job.writtenSamples++;
+			}
+			head = (head + n) % data.length;
+			size -= n;
+			return n;
+		}
 	}
 
 	/**
@@ -869,6 +956,8 @@ public final class AudioEngine {
 		/** 排队时被叉掉：调度到这一首时再回报「已播完」 */
 		volatile boolean reportWhenScheduled;
 		volatile long startedAt = 0L;
+		/** 实际写进声卡的采样数，用来做采样级淡入（播放线程独占） */
+		long writtenSamples;
 
 		Job(Packets.Play payload) {
 			this.payload = payload;

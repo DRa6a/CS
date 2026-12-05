@@ -39,7 +39,7 @@ public final class SiCommand {
 					if (SiCore.accounts().exists(name)) {
 						player.sendSystemMessage(SiNetworking.prefix().append(
 								Component.literal("你已经设置过密码，登录网页后在「设置」里可以修改：").withStyle(ChatFormatting.GRAY))
-								.append(SiNetworking.link(SiCore.baseUrl())));
+								.append(SiNetworking.link(SiCore.consoleUrl())));
 						return 1;
 					}
 					SiJoinHandler.prompt(player);
@@ -136,7 +136,7 @@ public final class SiCommand {
 	 */
 	private static int openUrl(CommandSourceStack source) {
 		ServerPlayer player = source.getPlayer();
-		String url = SiCore.baseUrl();
+		String url = SiCore.consoleUrl();
 		if (player != null && SiNetworking.canOpenUrl(player)) {
 			SiNetworking.sendOpenUrl(player, url);
 			player.sendSystemMessage(SiNetworking.prefix().append(

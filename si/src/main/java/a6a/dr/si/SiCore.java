@@ -16,6 +16,8 @@ import net.minecraft.server.MinecraftServer;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
 import java.util.Map;
 import java.util.UUID;
@@ -116,6 +118,15 @@ public final class SiCore {
 		if (cfg == null) return "http://127.0.0.1:8765";
 		if (cfg.displayUrl != null && !cfg.displayUrl.isBlank()) return normalizeUrl(cfg.displayUrl);
 		return "http://" + lanAddress() + ":" + cfg.port;
+	}
+
+	/**
+	 * 发给玩家的控制台链接：在控制台地址上带 {@code ?api=} 指定要连的服务器。
+	 * 网页登录页不再允许手动填写服务器地址，只能由这个参数（或部署配置）决定。
+	 */
+	public static String consoleUrl() {
+		String url = baseUrl();
+		return url + "?api=" + URLEncoder.encode(url, StandardCharsets.UTF_8);
 	}
 
 	private static String normalizeUrl(String raw) {
