@@ -414,10 +414,13 @@
     function close() {
       pick.classList.remove('open');
       btn.setAttribute('aria-expanded', 'false');
+      document.body.classList.remove('pick-open');
     }
     function open() {
       pick.classList.add('open');
       btn.setAttribute('aria-expanded', 'true');
+      /* 抬高主内容层级，避免浮层被 fixed 的底部导航/顶栏盖住 */
+      document.body.classList.add('pick-open');
       var active = menu.querySelector('.pick-item.active:not(:disabled)');
       if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
     }

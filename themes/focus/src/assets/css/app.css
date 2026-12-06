@@ -1434,6 +1434,9 @@ main .tab-content[data-content="search"] #searchResults {
   background: var(--solid); border: 1px solid var(--line);
   border-radius: 12px; box-shadow: 0 18px 44px rgba(12, 30, 24, .16);
 }
+/* 打开下拉时把主内容抬到底部导航之上：main 有独立 stacking context，
+   只调菜单的 z-index 是压不过固定导航的 */
+body.pick-open main.wrap { z-index: 56; }
 [data-theme="dark"] .pick-menu { box-shadow: 0 18px 44px rgba(0, 0, 0, .55); }
 .pick.open .pick-menu {
   display: block; transform-origin: top right;
