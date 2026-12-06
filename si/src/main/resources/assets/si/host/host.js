@@ -25,6 +25,8 @@
   var pendingRecover = false;
   var settingsCache = null;
   var confirmResolve = null;
+  /* 诊断用：主题联调时能直接看到消息是否到达宿主 */
+  window.__siDebug = { messages: 0, bridge: 0, results: 0, errors: [] };
 
   function randomId() {
     var bytes = new Uint8Array(12);
@@ -435,9 +437,10 @@
 
   function applyTheme(rec) {
     try {
-      var html = buildSrcdoc(rec);
-      frameReady = false;
+      // nonce 必须先生成：buildShim 会把它写进主题脚本，桥接消息靠它防重放
       frameNonce = randomId();
+      frameReady = false;
+      var html = buildSrcdoc(rec);
       showFrameHint('正在加载主题…');
       var frame = $('themeFrame');
       frame.srcdoc = html;
@@ -569,14 +572,14 @@
       var src = script.getAttribute('src');
       var code = fileText(rec.files, src);
       if (code == null) { script.remove(); return; }
-      if (/config\.js$/i.test(src)) {
+      if (/config\.js(\?|$)/i.test(src)) {
         code = String(code).replace(/window\.SI_API_BASE\s*=\s*['"][^'"]*['"]\s*;?/,
           'window.SI_API_BASE=' + JSON.stringify(API_ORIGIN) + ';');
       }
       var inline = doc.createElement('script');
       inline.textContent = safeScript(code);
       script.replaceWith(inline);
-      if (/core\.js$/i.test(src)) {
+      if (/core\.js(\?|$)/i.test(src)) {
         var bridge = doc.createElement('script');
         bridge.textContent = BRIDGE_JS;
         inline.after(bridge);
@@ -756,6 +759,8 @@
     if (ev.source !== frame.contentWindow) return;
     var d = ev.data;
     if (!d || d.__si !== 1) return;
+    window.__siDebug.messages++;
+    if (d.type === 'bridge') window.__siDebug.bridge++;
     if (d.type === 'ready') {
       frameReady = true;
       clearTimeout(loadTimer);
@@ -773,8 +778,10 @@
     try {
       if (d.nonce !== frameNonce) throw new Error('主题会话已失效');
       var result = await handleBridge(d);
+      window.__siDebug.results++;
       frame.contentWindow.postMessage({ __si: 1, type: 'bridge-result', id: d.id, ok: true, result: result }, '*');
     } catch (e) {
+      window.__siDebug.errors.push(String(e && e.message || e));
       frame.contentWindow.postMessage({
         __si: 1, type: 'bridge-result', id: d.id, ok: false,
         status: e.status || 400, error: e.message || '操作失败', data: e.data || null
