@@ -121,10 +121,7 @@ public final class WebServer {
 			try {
 				byte[] text = "WebSocket upgrade required".getBytes(StandardCharsets.UTF_8);
 				exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
-				exchange.sendResponseHeaders(426, text.length);
-				try (OutputStream out = exchange.getResponseBody()) {
-					out.write(text);
-				}
+				writeBody(exchange, 426, text);
 			} finally {
 				exchange.close();
 			}
@@ -447,10 +444,7 @@ public final class WebServer {
 		exchange.getResponseHeaders().set("Content-Security-Policy", HOST_CSP);
 		exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
 		exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
-		exchange.sendResponseHeaders(200, data.length);
-		try (OutputStream out = exchange.getResponseBody()) {
-			out.write(data);
-		}
+		writeBody(exchange, 200, data);
 	}
 
 	private void serveHostAsset(HttpExchange exchange, String name) throws IOException {
@@ -473,10 +467,7 @@ public final class WebServer {
 		exchange.getResponseHeaders().set("Cache-Control", "public, max-age=600");
 		if (useGzip) exchange.getResponseHeaders().set("Content-Encoding", "gzip");
 		byte[] body = useGzip ? gz : data;
-		exchange.sendResponseHeaders(200, body.length);
-		try (OutputStream out = exchange.getResponseBody()) {
-			out.write(body);
-		}
+		writeBody(exchange, 200, body);
 	}
 
 	/** 官方主题文件：/theme/<id>/chat.html 等。主题同源运行，拥有完整网页能力。 */
@@ -516,10 +507,7 @@ public final class WebServer {
 		exchange.getResponseHeaders().set("Cache-Control", name.endsWith(".html") ? "no-store" : "public, max-age=600");
 		exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
 		if (useGzip) exchange.getResponseHeaders().set("Content-Encoding", "gzip");
-		exchange.sendResponseHeaders(200, body.length);
-		try (OutputStream out = exchange.getResponseBody()) {
-			out.write(body);
-		}
+		writeBody(exchange, 200, body);
 	}
 
 	private void handleApi(HttpExchange exchange, String path) throws IOException {
@@ -666,10 +654,7 @@ public final class WebServer {
 	private void sendImage(HttpExchange exchange, byte[] data, String type, int maxAge) throws IOException {
 		exchange.getResponseHeaders().set("Content-Type", type == null ? "image/png" : type);
 		exchange.getResponseHeaders().set("Cache-Control", "public, max-age=" + maxAge);
-		exchange.sendResponseHeaders(200, data.length);
-		try (OutputStream out = exchange.getResponseBody()) {
-			out.write(data);
-		}
+		writeBody(exchange, 200, data);
 	}
 
 	/** GET /api/image?url= —— 专辑封面等外站图片的同源代理 */
@@ -1948,6 +1933,22 @@ public final class WebServer {
 		return object;
 	}
 
+	/**
+	 * 统一写响应体。HEAD 请求只要响应头：JDK 的 HttpServer 在 HEAD 上带 content-length
+	 * 会先打一条警告，随后把流关掉，再 write 就是 IOException: stream closed
+	 * （浏览器预取、监控探活、curl -I 都会发 HEAD）。
+	 */
+	private static void writeBody(HttpExchange exchange, int status, byte[] body) throws IOException {
+		if ("HEAD".equalsIgnoreCase(exchange.getRequestMethod())) {
+			exchange.sendResponseHeaders(status, -1);
+			return;
+		}
+		exchange.sendResponseHeaders(status, body.length);
+		try (OutputStream out = exchange.getResponseBody()) {
+			out.write(body);
+		}
+	}
+
 	/** 小段纯文本/HTML 响应（网页未就绪提示、404 等）。 */
 	private static void sendText(HttpExchange exchange, int status, String text) throws IOException {
 		sendText(exchange, status, text, "text/plain; charset=utf-8");
@@ -1956,10 +1957,7 @@ public final class WebServer {
 	private static void sendText(HttpExchange exchange, int status, String text, String type) throws IOException {
 		byte[] data = text.getBytes(StandardCharsets.UTF_8);
 		exchange.getResponseHeaders().set("Content-Type", type);
-		exchange.sendResponseHeaders(status, data.length);
-		try (OutputStream out = exchange.getResponseBody()) {
-			out.write(data);
-		}
+		writeBody(exchange, status, data);
 	}
 
 	private static String escapeHtml(String text) {
@@ -1987,10 +1985,7 @@ public final class WebServer {
 				data = packed;
 			}
 		}
-		exchange.sendResponseHeaders(status, data.length);
-		try (OutputStream out = exchange.getResponseBody()) {
-			out.write(data);
-		}
+		writeBody(exchange, status, data);
 	}
 
 	private void sendError(HttpExchange exchange, int status, String message) throws IOException {
@@ -2034,10 +2029,7 @@ public final class WebServer {
 				data = packed;
 			}
 		}
-		exchange.sendResponseHeaders(200, data.length);
-		try (OutputStream out = exchange.getResponseBody()) {
-			out.write(data);
-		}
+		writeBody(exchange, 200, data);
 	}
 
 	private JsonObject readJson(HttpExchange exchange) {
