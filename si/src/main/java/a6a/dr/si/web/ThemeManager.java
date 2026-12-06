@@ -177,6 +177,9 @@ public final class ThemeManager {
 					&& (entry.sha256().isEmpty() || entry.sha256().equals(installedSha))) {
 				state.sha256 = installedSha;
 				state.installedUrl = installedUrl;
+				/* 已部署且没变，不重新下载：名字/版本从磁盘上的 theme.json 读回来，
+				   否则重启后 /api/themes 的 version 会变成空字符串。 */
+				applyManifest(state, dir);
 				state.status = "已就绪";
 				loadAssets(entry.id(), state);
 				state.ready = true;
@@ -185,6 +188,7 @@ public final class ThemeManager {
 			if (url.isEmpty()) {
 				if (deployed) {
 					state.status = "已就绪（本地目录）";
+					applyManifest(state, dir);
 					loadAssets(entry.id(), state);
 					state.ready = true;
 				} else {
@@ -245,6 +249,15 @@ public final class ThemeManager {
 		}
 		state.assets = Map.copyOf(map);
 		state.versionNo++;
+	}
+
+	/** 从已部署目录的 theme.json 取名字/版本（重新下载和「已在本地」两条路都要用）。 */
+	private void applyManifest(ThemeState state, Path dir) {
+		JsonObject manifest = readManifest(dir);
+		if (manifest.has("name") && !manifest.get("name").getAsString().isBlank()) {
+			state.name = manifest.get("name").getAsString();
+		}
+		state.version = manifest.has("version") ? manifest.get("version").getAsString() : "";
 	}
 
 	private JsonObject readManifest(Path dir) {
