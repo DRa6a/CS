@@ -57,7 +57,7 @@ public class Si implements ModInitializer {
 		SiCore.init(
 				config,
 				new AccountStore(dir.resolve("accounts.json")),
-				new SessionStore(config.sessionHours),
+				new SessionStore(config.sessionHours, dir.resolve("sessions.json")),
 				new MusicService(config.searchTimeoutSeconds),
 				new RequestLog(config.historySize),
 				new NeteaseStore(dir.resolve("netease.json")),
