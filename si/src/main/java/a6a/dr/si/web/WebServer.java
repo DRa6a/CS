@@ -83,7 +83,7 @@ public final class WebServer {
 	);
 
 	private final SiConfig config;
-	private final WebPageManager pages;
+	private final ThemeManager themes;
 	private final HttpServer http;
 	private final WsHub ws;
 	private final ExecutorService pool;
@@ -105,12 +105,11 @@ public final class WebServer {
 	private record QrEntry(String owner, long expiresAt) {
 	}
 
-	public WebServer(SiConfig config, WebPageManager pages) throws IOException {
+	public WebServer(SiConfig config, ThemeManager themes) throws IOException {
 		this.config = config;
-		this.pages = pages;
+		this.themes = themes;
 		this.webSettings = new WebSettingsStore(SiConfig.file().getParent().resolve("si").resolve("web-settings.json"));
 		loadHostAssets();
-		refreshAssets();
 		// HttpServer 绑在回环的随机端口，外层 WsHub 在配置的端口上转发：
 		// 普通请求交给 HttpServer，/ws 升级请求由 WsHub 自己处理，对外仍是一个端口。
 		InetSocketAddress internal = new InetSocketAddress(InetAddress.getLoopbackAddress(), 0);
@@ -233,43 +232,6 @@ public final class WebServer {
 				};
 			}
 		};
-	}
-
-	/**
-	 * 从外部部署目录加载网页文件。下载任务替换目录后版本号会变，
-	 * 下一次静态请求就会自动重新加载，不用重启服务器。
-	 */
-	private void refreshAssets() {
-		if (assetsVersion == pages.version()) return;
-		long version = pages.version();
-		Map<String, byte[]> fresh = new java.util.HashMap<>();
-		Map<String, byte[]> freshGzip = new java.util.HashMap<>();
-		Map<String, String> freshEtags = new java.util.HashMap<>();
-		if (pages.ready()) {
-			try (Stream<Path> walk = Files.walk(pages.dir())) {
-				for (Path path : walk.filter(Files::isRegularFile).toList()) {
-					String name = pages.dir().relativize(path).toString().replace('\\', '/');
-					byte[] data = Files.readAllBytes(path);
-					fresh.put(name, data);
-					freshEtags.put(name, etagOf(data));
-					// 文本资源加载时就压好，之后每次请求直接吐 gzip
-					if (compressible(name)) {
-						byte[] small = gzip(data);
-						if (small != null && small.length < data.length) freshGzip.put(name, small);
-					}
-				}
-			} catch (Exception e) {
-				Si.LOGGER.warn("读取点歌台网页文件失败", e);
-			}
-		}
-		assets.clear();
-		assets.putAll(fresh);
-		gzipped.clear();
-		gzipped.putAll(freshGzip);
-		etags.clear();
-		etags.putAll(freshEtags);
-		assetsVersion = version;
-		if (pages.ready()) Si.LOGGER.info("网页文件已加载：{} 个", fresh.size());
 	}
 
 	private static boolean compressible(String name) {
@@ -426,14 +388,10 @@ public final class WebServer {
 		}
 	}
 
-	/**
-	 * 宿主壳 CSP：宿主本身不渲染主题 HTML，主题靠 iframe sandbox 隔离；
-	 * 这里要允许浏览器直连主题站下载 zip，也要允许 srcdoc 继承到 inline 脚本。
-	 */
-	private static final String HOST_CSP = "default-src 'self' https: data: blob:; "
-			+ "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
-			+ "img-src 'self' https: data:; connect-src 'self' https:; frame-src *; "
-			+ "object-src 'none'; base-uri 'none'";
+	/** 主题选择页的 CSP：只读自己的 API，不加载任何外部资源。 */
+	private static final String HOST_CSP = "default-src 'self'; script-src 'self'; "
+			+ "style-src 'self'; img-src 'self' data:; connect-src 'self'; "
+			+ "frame-src 'none'; object-src 'none'; base-uri 'none'";
 
 	private void loadHostAssets() {
 		for (String name : List.of("index.html", "host.css", "host.js")) {
@@ -457,14 +415,13 @@ public final class WebServer {
 			sendText(exchange, 404, "点歌台网页服务已在 si.json 中关闭，API 仍可使用。");
 			return;
 		}
-		// 宿主壳固定从 jar 里出：登录、主题管理、/recover 都不会被主题包替换
+		// 主题选择页和恢复页固定从 jar 里出，主题包替换不了
 		if ("/host.css".equals(path) || "/host.js".equals(path)) {
 			serveHostAsset(exchange, path.substring(1));
 			return;
 		}
 		if (path.isEmpty() || "/".equals(path) || "/recover".equals(path)
-				|| "/chat".equals(path) || "/settings".equals(path) || "/api".equals(path)
-				|| "/index.html".equals(path)) {
+				|| "/chat".equals(path) || "/settings".equals(path) || "/api".equals(path)) {
 			serveHostIndex(exchange);
 			return;
 		}
@@ -472,9 +429,8 @@ public final class WebServer {
 			exchange.sendResponseHeaders(204, -1);
 			return;
 		}
-		// 兼容旧地址：/theme/* 仍可看服务端部署的旧页面（新入口不再用它）
 		if (path.startsWith("/theme/")) {
-			serveLegacyTheme(exchange, path.substring("/theme/".length()));
+			serveTheme(exchange, path.substring("/theme/".length()));
 			return;
 		}
 		sendText(exchange, 404, "404 Not Found");
@@ -523,40 +479,42 @@ public final class WebServer {
 		}
 	}
 
-	private void serveLegacyTheme(HttpExchange exchange, String path) throws IOException {
-		refreshAssets();
-		String name = switch (path) {
-			case "", "index.html" -> "index.html";
-			case "chat", "chat.html" -> "chat.html";
-			case "settings", "settings.html" -> "settings.html";
-			case "api", "api.html" -> "api.html";
-			default -> path;
+	/** 官方主题文件：/theme/<id>/chat.html 等。主题同源运行，拥有完整网页能力。 */
+	private void serveTheme(HttpExchange exchange, String path) throws IOException {
+		themes.reloadIfChanged();
+		int slash = path.indexOf('/');
+		String id = slash < 0 ? path : path.substring(0, slash);
+		String name = slash < 0 || slash == path.length() - 1 ? "index.html" : path.substring(slash + 1);
+		name = switch (name) {
+			case "chat" -> "chat.html";
+			case "settings" -> "settings.html";
+			case "api" -> "api.html";
+			default -> name;
 		};
-		if (name.contains("..")) {
-			sendText(exchange, 404, "404 Not Found");
+		if (name.contains("..") || name.startsWith("/") || !themes.ready(id)) {
+			sendText(exchange, 404, "404 Not Found（主题 " + escapeHtml(id) + " 不可用：" + escapeHtml(themes.status(id)) + "）");
 			return;
 		}
-		byte[] data = assets.get(name);
+		byte[] data = themes.read(id, name);
 		if (data == null) {
 			sendText(exchange, 404, "404 Not Found");
 			return;
 		}
-		String etag = etags.get(name);
-		if (etag != null) {
-			exchange.getResponseHeaders().set("ETag", etag);
-			exchange.getResponseHeaders().set("Vary", "Accept-Encoding");
-			if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
-				exchange.sendResponseHeaders(304, -1);
-				return;
-			}
+		String etag = etagOf(data);
+		exchange.getResponseHeaders().set("ETag", etag);
+		exchange.getResponseHeaders().set("Vary", "Accept-Encoding");
+		if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
+			exchange.sendResponseHeaders(304, -1);
+			return;
 		}
-		byte[] gz = gzipped.get(name);
+		byte[] gz = compressible(name) ? gzip(data) : null;
 		boolean useGzip = gz != null && acceptsGzip(exchange);
 		byte[] body = useGzip ? gz : data;
 		int dot = name.lastIndexOf('.');
 		String ext = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
 		exchange.getResponseHeaders().set("Content-Type", MIME.getOrDefault(ext, "application/octet-stream"));
 		exchange.getResponseHeaders().set("Cache-Control", name.endsWith(".html") ? "no-store" : "public, max-age=600");
+		exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
 		if (useGzip) exchange.getResponseHeaders().set("Content-Encoding", "gzip");
 		exchange.sendResponseHeaders(200, body.length);
 		try (OutputStream out = exchange.getResponseBody()) {
@@ -590,6 +548,7 @@ public final class WebServer {
 			case "/api/chat" -> apiChat(exchange);
 			case "/api/events" -> apiEvents(exchange);
 			case "/api/health" -> apiHealth(exchange);
+			case "/api/themes" -> apiThemes(exchange);
 			case "/api/server" -> apiServer(exchange);
 			case "/api/image" -> apiImage(exchange);
 			case "/api/avatar" -> apiAvatar(exchange);
@@ -609,16 +568,25 @@ public final class WebServer {
 		body.addProperty("allowBroadcast", config.allowBroadcast);
 		body.addProperty("musicSource", config.musicSource);
 		body.addProperty("externalMusicEnabled", SiCore.external() != null && SiCore.external().enabled());
-		body.addProperty("pageReady", pages.ready());
-		body.addProperty("pageStatus", pages.status());
-		// 宿主壳用它做默认主题地址；浏览器直接从该地址下载，不经过本服务
-		body.addProperty("themeDefaultUrl", config.pageDownloadUrl == null ? "" : config.pageDownloadUrl);
+		body.addProperty("pageReady", themes.ready(themes.defaultId()));
+		body.addProperty("pageStatus", themes.status(themes.defaultId()));
+		body.addProperty("themeDefaultUrl", "/theme/" + themes.defaultId() + "/");
 		// 老字段保留在顶层；新网页从 server.startedAt 读启动时间戳
 		body.add("server", serverPayload());
 		JsonArray auth = new JsonArray();
 		auth.add("cookie");
 		if (config.tokenAuth) auth.add("bearer");
 		body.add("auth", auth);
+		sendJson(exchange, 200, body);
+	}
+
+	/** 官方主题列表：配置文件 themes.json 改动后无需重启，下一次请求就能看到 */
+	private void apiThemes(HttpExchange exchange) throws IOException {
+		themes.reloadIfChanged();
+		JsonObject body = ok();
+		body.add("themes", themes.listJson());
+		body.addProperty("default", themes.defaultId());
+		body.addProperty("config", "config/si/themes.json");
 		sendJson(exchange, 200, body);
 	}
 

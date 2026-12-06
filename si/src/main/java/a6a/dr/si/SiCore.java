@@ -10,6 +10,7 @@ import a6a.dr.si.music.ExternalSource;
 import a6a.dr.si.music.MusicService;
 import a6a.dr.si.music.NeteaseStore;
 import a6a.dr.si.music.RequestLog;
+import a6a.dr.si.web.ThemeManager;
 import a6a.dr.si.web.WebServer;
 import net.minecraft.server.MinecraftServer;
 
@@ -40,6 +41,7 @@ public final class SiCore {
 
 	public static volatile MinecraftServer server;
 	public static volatile WebServer web;
+	public static volatile ThemeManager themes;
 	/** 本次服务端启动的时刻（毫秒）。网页用它判断服务器是否重启，从而丢弃本地缓存。 */
 	public static volatile long startedAt;
 
@@ -69,6 +71,10 @@ public final class SiCore {
 
 	public static EventLog events() {
 		return events;
+	}
+
+	public static ThemeManager themes() {
+		return themes;
 	}
 
 	public static ChatService chat() {

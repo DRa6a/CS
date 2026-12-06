@@ -175,7 +175,7 @@ git clone https://github.com/DRa6a/CS.git
 - `avatarUrl`：玩家头像模板，支持 `{name}` `{uuid}`，默认取 **LittleSkin**（`littleskin.cn`）；留空则不显示头像，也可以换成 `https://mc-heads.net/avatar/{name}/96` 之类
 - `neteaseLogin`：是否允许玩家在网页绑定自己的网易云账号（绑定后能播 VIP 歌）
 - `serveBuiltinPage`：是否在配置端口上提供宿主壳（登录 / 主题管理 / 恢复页），API 始终提供
-- `pageDownloadUrl`：**默认主题** zip 的下载地址。宿主壳把它作为初始主题地址发给浏览器；主题由浏览器直接下载，不经过服务端转发。可留空，留空时用仓库自带的默认地址
+- `pageDownloadUrl`：首次生成 `config/si/themes.json` 时写进默认主题的下载地址；之后主题以配置文件为准
 - `trustedOriginCheck`：**默认开启**，REST 和 WebSocket 都只接受来自 `displayUrl` 控制台地址的请求；关掉才退回旧版「按同源/白名单」行为。旧配置里的 `["*"]` 默认值会在升级时自动收敛为「只信任控制台地址」
 - `corsOrigins`：允许哪些外部网页调用接口。默认空（只有控制台地址）；写具体来源如 `["https://me.github.io"]` 可放行外置页，`["*"]` 表示任意站点。本地双击打开的 html 来源是字符串 `null`，需要时把它写进列表
 - `trustedOrigins`：允许连接 `/ws` 的额外来源，默认空（只有控制台地址），格式同上。鉴权仍走 token / Cookie，这里只挡跨站建连
@@ -185,13 +185,28 @@ git clone https://github.com/DRa6a/CS.git
 - `eventHistorySize`：事件环形缓冲保留多少条（50~5000，默认 400），只在内存里，重启清空
 - `fallbackEnabled` / `fallbackUrlTemplate` / `fallbackJsonField`：备用音源，见下
 
-### 主题包与网页切换
+### 官方主题包与热重载
 
-模组 jar 里只有**宿主壳**（登录、主题管理、恢复页），网页本身是主题包。主题包由浏览器直接下载并缓存在 IndexedDB，**不经过服务端**；主题地址随账号保存到 `/api/settings`，换浏览器后需要手动重新下载。
+模组 jar 里只有**主题选择页 / 恢复页**，网页本身是服务端部署的官方主题包。配置文件 `config/si/themes.json` 首次启动自动生成：
 
-- 打开 `/` 登录后在右上角「主题」里填 HTTPS zip 地址即可安装；「重新下载」用于换浏览器或主题内容更新；「恢复默认」/ `/recover` 会清空自定义主题并回到默认主题。
-- 主题运行在 `sandbox="allow-scripts"` 的 iframe 里，拿不到 token、Cookie、宿主 DOM 或 localStorage；只能按 `theme.json` 声明的权限通过能力桥调接口。发消息/点歌必须由宿主弹窗确认，主题不能自行群发。安全模型见 [`docs/theme-security.md`](docs/theme-security.md)。
-- 主题包格式：`theme.json`（id/name/version/entry/permissions）+ 网页文件，打成 zip。仓库自带 [`themes/default`](themes/default/theme.json)。
+```json
+{
+  "default": "default",
+  "themes": [
+    {
+      "id": "default",
+      "name": "默认主题",
+      "url": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/default/si-web.zip",
+      "sha256": "..."
+    }
+  ]
+}
+```
+
+- **热重载**：保存 `themes.json` 后无需重启；主题选择页每 5 秒读一次 `/api/themes`，服务端发现文件变化就异步下载/部署新包，不阻塞游戏线程。
+- 主题包下载后校验 SHA-256、解压到 `config/si/theme-pages/<id>/`，通过 `/theme/<id>/` 以**同源页面**提供。主题可以使用全部网页功能（包括账号、网易云设置），没有沙箱/能力桥限制。
+- 信任边界：只有管理员在配置里列出的官方主题才会加载。第三方主题请自行审核代码后再加入清单。早期沙箱方案的研究记录见 [`docs/theme-security.md`](docs/theme-security.md)。
+- 打开 `/` 选择主题；`/recover` 是主题包无法替换的内置页面，用来清掉选择并重新挑选。
 
 ```bash
 # 改完 web/ 后重新打包默认主题
@@ -199,7 +214,7 @@ python tools/pack-theme.py default --name "默认主题" --repo DRa6a/CS --branc
 # 生成 themes/default/si-web.zip、si-web.zip.sha256、theme.json
 ```
 
-`node tools/export-web.js <目标目录> [服务器地址]` 仍可把 `web/` 导出成普通静态站，供不经过宿主壳的场景使用。
+`node tools/export-web.js <目标目录> [服务器地址]` 仍可把 `web/` 导出成普通静态站。
 
 登录页不提供服务器地址输入框：服务器地址只由控制台链接的 `?api=<服务器地址>` 参数（或部署时写入的 `web/assets/js/config.js`）决定。`/si url` 和进服提示给出的就是带 `?api=` 的控制台链接。
 

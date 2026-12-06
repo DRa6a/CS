@@ -16,7 +16,7 @@ import a6a.dr.si.music.RequestLog;
 import a6a.dr.si.net.SiNetworking;
 import a6a.dr.si.player.OnlineRegistry;
 import a6a.dr.si.player.SiJoinHandler;
-import a6a.dr.si.web.WebPageManager;
+import a6a.dr.si.web.ThemeManager;
 import a6a.dr.si.web.WebServer;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
@@ -48,8 +48,8 @@ public class Si implements ModInitializer {
 	public void onInitialize() {
 		Path dir = FabricLoader.getInstance().getConfigDir().resolve("si");
 		SiConfig config = SiConfig.load();
-		// 网页文件不再打进 jar：先按本地目录判断状态，开服时再异步检查/下载
-		WebPageManager pages = new WebPageManager(config);
+		// 官方主题清单：config/si/themes.json，改文件即热重载，不阻塞开服
+		ThemeManager themes = new ThemeManager(config);
 
 		SiCore.init(
 				config,
@@ -67,6 +67,7 @@ public class Si implements ModInitializer {
 				new ChatService(200),
 				new EventLog(config.eventHistorySize, config.eventsEnabled ? config.eventTypes : List.of())
 		);
+		SiCore.themes = themes;
 
 		SiNetworking.register();
 
@@ -79,9 +80,7 @@ public class Si implements ModInitializer {
 				return;
 			}
 			try {
-				// 网页主题改由浏览器直接下载，服务端只提供宿主壳和 API；
-				// pages 保留给 /theme/* 旧地址与健康状态查询，不再主动下载。
-				WebServer web = new WebServer(SiCore.config(), pages);
+				WebServer web = new WebServer(SiCore.config(), themes);
 				web.start();
 				SiCore.web = web;
 				LOGGER.info("点歌台已启动：{}", SiCore.baseUrl());
@@ -95,6 +94,7 @@ public class Si implements ModInitializer {
 			if (web != null) {
 				web.stop();
 			}
+			SiCore.themes().close();
 			SiCore.web = null;
 			SiCore.server = null;
 			OnlineRegistry.clear();

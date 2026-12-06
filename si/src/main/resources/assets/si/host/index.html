@@ -3,69 +3,20 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<!-- 宿主壳本身不渲染主题 HTML；这里的 CSP 只需覆盖宿主自己的资源，
-     同时给 srcdoc 继承策略留出主题需要的 inline/图片/下载能力。 -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' https: data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' https:; frame-src *; object-src 'none'; base-uri 'none'">
-<title>Si 点歌台</title>
+<title>选择主题 · Si 点歌台</title>
 <link rel="stylesheet" href="/host.css">
 </head>
 <body>
-<div id="loginGate" class="gate hidden">
-  <div class="login-card">
-    <div class="brand"><span class="brand-dot"></span><b>Si 点歌台</b></div>
-    <p class="muted">登录后加载主题。主题在沙箱里运行，拿不到密码和登录凭据。</p>
-    <label>游戏名<input id="loginName" autocomplete="username" placeholder="你的 Minecraft 名字"></label>
-    <label>网页密码<input id="loginPwd" type="password" autocomplete="current-password" placeholder="进服时在聊天框设置的密码"></label>
-    <button id="loginBtn" class="primary">登录</button>
-    <div id="loginMsg" class="msg"></div>
-  </div>
-</div>
-
-<div id="shell" class="shell hidden">
-  <header class="topbar">
-    <div class="brand"><span class="brand-dot"></span><b id="serverName">Si 点歌台</b><span id="onlineText" class="pill">— 人在线</span></div>
-    <div class="actions">
-      <button id="themeBtn" class="ghost">主题</button>
-      <button id="recoverBtn" class="ghost">恢复默认</button>
-      <button id="logoutBtn" class="ghost">退出</button>
-    </div>
+<div class="wrap">
+  <header>
+    <div><b>Si 点歌台</b><span class="dim">官方主题</span></div>
+    <button id="recover" class="ghost">恢复默认主题</button>
   </header>
-  <div id="frameWrap" class="frame-wrap">
-    <div id="frameHint" class="frame-hint">正在加载主题…</div>
-    <iframe id="themeFrame" title="主题页面" sandbox="allow-scripts"></iframe>
-  </div>
+  <h1>选一个主题</h1>
+  <p class="hint">主题清单来自 <code>config/si/themes.json</code>。改完配置保存即可，这里会自动刷新，不用重启服务器。主题由服务端部署、同源运行，功能不受限制。</p>
+  <div id="list" class="list"><div class="dim">正在读取主题…</div></div>
+  <div id="msg" class="msg"></div>
 </div>
-
-<div id="themePanel" class="panel hidden">
-  <div class="panel-card">
-    <div class="panel-head"><h2>主题包</h2><button id="panelClose" class="icon" aria-label="关闭">✕</button></div>
-    <div id="themeCurrent" class="theme-current"></div>
-    <label>主题包地址（HTTPS zip）
-      <input id="themeUrl" spellcheck="false" placeholder="https://…/si-web.zip">
-    </label>
-    <div class="row">
-      <button id="themeDownload" class="primary">下载并应用</button>
-      <button id="themeRedownload" class="ghost">重新下载</button>
-      <button id="themeDefault" class="ghost">恢复默认主题</button>
-    </div>
-    <p class="hint">主题包由浏览器直接下载并缓存在本机，不经过服务器。地址和哈希会随账号同步；换浏览器后需要手动重新下载。</p>
-    <div id="themeMsg" class="msg"></div>
-    <details class="perms"><summary>当前主题权限</summary><div id="themePerms" class="perms-body">—</div></details>
-  </div>
-</div>
-
-<div id="confirmPanel" class="panel hidden">
-  <div class="panel-card confirm-card">
-    <h2 id="confirmTitle">确认操作</h2>
-    <div id="confirmText" class="confirm-text"></div>
-    <div class="row right">
-      <button id="confirmNo" class="ghost">取消</button>
-      <button id="confirmYes" class="primary">允许</button>
-    </div>
-  </div>
-</div>
-
-<div id="toast" class="toast"></div>
 <script src="/host.js"></script>
 </body>
 </html>
