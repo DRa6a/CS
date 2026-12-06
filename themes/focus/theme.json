@@ -1,0 +1,14 @@
+{
+  "id": "focus",
+  "name": "清听 · 点歌台",
+  "version": "1.1.9",
+  "author": "DRa6a",
+  "description": "清听 · 现代简洁的点歌台主题：宽屏双栏工作台、双列歌曲、深浅色与移动端",
+  "entry": "index.html",
+  "files": 12,
+  "size": 86522,
+  "sha256": "d1c66ee6cccf86d7ed58dfc9b1d5efd293d83aa502b541561c448785a81b5352",
+  "download": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/focus/si-web.zip",
+  "checksum": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/focus/si-web.zip.sha256",
+  "updatedAt": "2026-12-06"
+}

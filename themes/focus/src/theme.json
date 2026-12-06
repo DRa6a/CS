@@ -1,0 +1,16 @@
+{
+  "id": "focus",
+  "name": "清听 · 点歌台",
+  "version": "1.1.9",
+  "entry": "index.html",
+  "permissions": [
+    "read:server",
+    "read:songs",
+    "read:players",
+    "read:chat",
+    "read:playing",
+    "ui:compose-chat",
+    "action:request-song"
+  ],
+  "minHost": 1
+}

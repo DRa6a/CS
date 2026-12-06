@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#F3F5F4">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" href="assets/favicon.svg?v=104" type="image/svg+xml">
+<script>
+/* 在样式表之前恢复明暗模式，避免刷新时闪烁。 */
+(function () {
+  try {
+    var s = JSON.parse(localStorage.getItem('si_console_state_v2') || '{}');
+    var t = s.theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', t);
+    document.documentElement.style.colorScheme = t;
+    var m = document.querySelector('meta[name="theme-color"]');
+    if (m) m.setAttribute('content', t === 'dark' ? '#101413' : '#F3F5F4');
+  } catch (e) {}
+})();
+</script>
+<title>接口调试 · 清听</title>
+<link rel="stylesheet" href="assets/css/app.css?v=104">
+<style>
+/* 脚本下载前就能看到的静态加载层：网络慢时不会白屏 */
+#bootStatic{position:fixed;inset:0;z-index:200;display:grid;place-items:center;background:#F3F5F4;color:#17211D;font:14px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+html[data-theme="dark"] #bootStatic{background:#101413;color:#EDF3F0}
+#bootStatic .bs-card{text-align:center;display:grid;gap:10px;justify-items:center}
+#bootStatic .bs-title{font-size:18px;font-weight:700;letter-spacing:.12em}
+#bootStatic .bs-step{font-size:12px;opacity:.65}
+#bootStatic .bs-bar{width:180px;height:4px;border-radius:999px;overflow:hidden;background:rgba(128,128,128,.22)}
+#bootStatic .bs-bar i{display:block;width:40%;height:100%;border-radius:999px;background:#0D6E5F;animation:bs-slide 1.1s ease-in-out infinite}
+@keyframes bs-slide{0%{transform:translateX(-110%)}100%{transform:translateX(260%)}}
+</style>
+</head>
+<body data-page="api">
+<div id="bootStatic" aria-live="polite">
+  <div class="bs-card">
+    <div class="bs-title">点歌台</div>
+    <div class="bs-step">正在加载界面…</div>
+    <div class="bs-bar"><i></i></div>
+  </div>
+</div>
+
+<header class="app-header" id="appHeader"></header>
+
+<main class="wrap">
+  <div class="api-layout">
+    <section class="card solid" style="padding:14px">
+      <div class="card-title" style="padding:0 8px 10px">接口清单 <span class="dim small" id="epCount"></span></div>
+      <div class="ep-list" id="epList"></div>
+    </section>
+
+    <div class="stack">
+      <section class="card solid">
+        <div class="section-head" style="margin-bottom:6px">
+          <h2 id="epTitle">选一个接口</h2><span class="spacer"></span><span class="badge" id="epMethod">—</span>
+        </div>
+        <p class="card-sub" id="epDesc">从左边挑一个，改好参数就能试。</p>
+        <div class="divider"></div>
+        <div id="epParams"></div>
+        <div class="field" style="margin-top:14px">
+          <label for="epBody">请求内容（JSON）</label>
+          <textarea class="textarea mono" id="epBody" spellcheck="false"></textarea>
+        </div>
+        <div class="row wrap" style="margin-top:16px;gap:8px">
+          <button class="btn btn-primary" id="btnSendApi">发请求</button>
+          <button class="btn btn-ghost" id="btnCurl">复制为 curl</button>
+          <button class="btn btn-ghost" id="btnCopyResp">复制响应</button>
+        </div>
+        <div class="small dim" style="margin-top:12px" id="apiMeta">—</div>
+        <pre class="code" id="apiResult" style="margin-top:10px">等待请求…</pre>
+      </section>
+
+      <section class="card solid">
+        <div class="section-head" style="margin-bottom:10px"><h2>最近的请求</h2><span class="spacer"></span><button class="btn btn-sm btn-ghost" id="btnClearLog">清空</button></div>
+        <div id="logList"></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<nav class="bottom-nav" id="bottomNav"></nav>
+<div id="sideRoot"></div>
+<div id="toast-host"></div>
+<div id="modalHost"></div>
+
+<script src="assets/js/config.js?v=56"></script>
+<script src="assets/js/core.js?v=56"></script>
+<script src="assets/js/player.js?v=56"></script>
+<script src="assets/js/shell.js?v=56"></script>
+<script src="assets/js/app.js?v=56"></script>
+</body>
+</html>
