@@ -417,7 +417,7 @@ public final class WebServer {
 			serveHostAsset(exchange, path.substring(1));
 			return;
 		}
-		if (path.isEmpty() || "/".equals(path) || "/recover".equals(path)
+		if (path.isEmpty() || "/".equals(path) || "/recover".equals(path) || "/themes".equals(path)
 				|| "/chat".equals(path) || "/settings".equals(path) || "/api".equals(path)) {
 			serveHostIndex(exchange);
 			return;

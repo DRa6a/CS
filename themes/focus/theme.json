@@ -6,8 +6,8 @@
   "description": "清听 · 现代简洁的点歌台主题：宽屏双栏工作台、双列歌曲、深浅色与移动端",
   "entry": "index.html",
   "files": 12,
-  "size": 87595,
-  "sha256": "1a6e88062d5cddaf273470cf2eb2fcdc574921ac046b8a0e79e89ec52a05e41d",
+  "size": 87317,
+  "sha256": "5f3c10ae7818d202c98c3806434583dfc8e4f2c33fb885ac074b4a7affb1c6d8",
   "download": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/focus/si-web.zip",
   "checksum": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/focus/si-web.zip.sha256",
   "updatedAt": "2026-12-06"
