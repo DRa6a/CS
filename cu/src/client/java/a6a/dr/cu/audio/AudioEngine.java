@@ -521,8 +521,11 @@ public final class AudioEngine {
 				// 出错了就把线路关掉，下一首重新开，避免半死状态一直被沿用
 				releaseLine();
 				if (!job.cancelled) {
+					String reason = friendly(e);
 					Cu.LOGGER.warn("播放《{}》失败: {}", job.title, e.toString());
-					report(job, STATE_FAILED, friendly(e));
+					report(job, STATE_FAILED, reason);
+					/* 游戏内也提示一句：否则「没声音也没提示」，只能靠翻日志 */
+					a6a.dr.client.CuClient.notifyPlaybackFailed(job.title, reason);
 				}
 			} finally {
 				if (job.startedAt > 0L) PlayHistory.markDone(job.requestId);
@@ -541,6 +544,9 @@ public final class AudioEngine {
 		if (message == null || message.isBlank()) message = e.getClass().getSimpleName();
 		if (message.contains("HTTP 404") || message.contains("HTTP 403")) {
 			return "歌曲无法播放（可能是 VIP / 无版权）";
+		}
+		if (e instanceof javax.sound.sampled.UnsupportedAudioFileException) {
+			return "下载到的不是音频（可能拿到的是 VIP/版权提示页或解析失败）";
 		}
 		return message.length() > 120 ? message.substring(0, 120) : message;
 	}
@@ -606,8 +612,19 @@ public final class AudioEngine {
 		String key = sha1(job.url);
 		Path target = dir.resolve(key + ".bin");
 		if (Files.isRegularFile(target) && Files.size(target) > 2048) {
-			target.toFile().setLastModified(System.currentTimeMillis());
-			return target;
+			/* 缓存也可能是以前存下的坏文件（当时没校验），先看一眼头部 */
+			boolean ok = false;
+			try (InputStream sniff = Files.newInputStream(target)) {
+				byte[] head = new byte[12];
+				int n = sniff.read(head);
+				ok = n >= 4 && looksLikeAudio(head);
+			} catch (IOException ignored) {
+			}
+			if (ok) {
+				target.toFile().setLastModified(System.currentTimeMillis());
+				return target;
+			}
+			Files.deleteIfExists(target);
 		}
 		Path tmp = dir.resolve(key + ".part");
 		String currentUrl = job.url;
@@ -655,11 +672,40 @@ public final class AudioEngine {
 				Files.deleteIfExists(tmp);
 				throw new IOException("音频内容为空（可能是 VIP / 无版权）");
 			}
+			/* 头几个字节不像音频就别缓存：否则下次点同一首还会拿这份坏文件，
+			   表现就是「没声音、直接停了」而且没有任何提示。 */
+			byte[] head = new byte[12];
+			try (InputStream sniff = Files.newInputStream(tmp)) {
+				int n = sniff.read(head);
+				if (n < 4 || !looksLikeAudio(head)) {
+					Files.deleteIfExists(tmp);
+					throw new IOException("下载到的不是音频（头部 " + hexHead(head, Math.max(n, 0))
+							+ "，可能拿到的是 VIP/版权提示页）");
+				}
+			}
 			Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
 			trimCache();
 			return target;
 		}
 		throw new IOException("重定向次数过多");
+	}
+
+	/** 认一下常见的音频容器：ID3/MPEG 帧头、RIFF(WAV)、OggS、fLaC、ftyp(M4A) */
+	private static boolean looksLikeAudio(byte[] h) {
+		if (h[0] == 'I' && h[1] == 'D' && h[2] == '3') return true;
+		int b0 = h[0] & 0xFF, b1 = h[1] & 0xFF;
+		if (b0 == 0xFF && (b1 & 0xE0) == 0xE0) return true;
+		if (h[0] == 'R' && h[1] == 'I' && h[2] == 'F' && h[3] == 'F') return true;
+		if (h[0] == 'O' && h[1] == 'g' && h[2] == 'g' && h[3] == 'S') return true;
+		if (h[0] == 'f' && h[1] == 'L' && h[2] == 'a' && h[3] == 'C') return true;
+		return h[4] == 'f' && h[5] == 't' && h[6] == 'y' && h[7] == 'p';
+	}
+
+	private static String hexHead(byte[] head, int n) {
+		if (n <= 0) return "空";
+		StringBuilder sb = new StringBuilder();
+		for (int i = 0; i < Math.min(n, 8); i++) sb.append(String.format("%02X ", head[i]));
+		return sb.toString().trim();
 	}
 
 	private void trimCache() {
@@ -744,21 +790,30 @@ public final class AudioEngine {
 			PcmTail tail = null;
 			byte[] pcm = new byte[8192];
 			short[] staged = new short[2048];
+			int frames = 0;
+			/* 解码出来的采样数：用来和实际耗时对比，判断声卡到底有没有真的在放 */
+			long decodedSamples = 0;
+			float outRate = 0f;
+			int outChannels = 1;
 			try {
 				Header header;
 				while (!job.cancelled && (header = bitstream.readFrame()) != null) {
+					frames++;
 					// 暂停在这里生效：停住线路、等待继续，缓冲里的音频不丢
 					awaitResume(line, job);
 					if (job.cancelled) break;
 					SampleBuffer samples = (SampleBuffer) decoder.decodeFrame(header, bitstream);
 					float sampleRate = decoder.getOutputFrequency();
 					int channels = decoder.getOutputChannels();
+					outRate = sampleRate;
+					outChannels = Math.max(1, channels);
 					if (line == null) {
 						line = acquireLine(new AudioFormat(sampleRate, 16, channels, true, false));
 						// 留最后一小段做淡出，避免歌曲末尾突然截断产生爆音
 						tail = new PcmTail(Math.max(1, (int) (sampleRate * FADE_OUT_MS / 1000f)) * channels);
 					}
 					short[] buffer = samples.getBuffer();
+					decodedSamples += samples.getBufferLength();
 					tail.push(buffer, samples.getBufferLength());
 					int ready = tail.ready();
 					while (ready > 0) {
@@ -789,7 +844,50 @@ public final class AudioEngine {
 				} catch (Exception ignored) {
 				}
 			}
+			/* 一帧都没解出来 = 一个声音都没发出去。以前这里静悄悄 return，
+			   调用方按「播完」回报，网页就显示已播完，看起来像放过了。 */
+			if (frames == 0 && !job.cancelled) {
+				throw new IOException(emptyAudioReason(file));
+			}
+			/* 解码了很长一段，实际却几秒就结束了：声卡根本没在放（写缓冲瞬间被排空）。
+			   以前这种情况也按「播完」上报，用户听到的是「没声音，然后停了」。 */
+			checkRealPlaytime(job, decodedSamples, outRate, outChannels);
 		}
+	}
+
+	/**
+	 * 解码出来的时长和实际耗时对不上，说明声卡没在真正播放（写缓冲被瞬间排空，
+	 * 常见于音频设备被占用 / 选错输出设备 / 独占模式冲突）。
+	 * 以前这种情况会安静地「播完」，用户只听到「没声音，然后停了」。
+	 */
+	private static void checkRealPlaytime(Job job, long decodedSamples, float sampleRate, int channels) throws IOException {
+		if (job.cancelled || decodedSamples <= 0 || sampleRate <= 0 || job.startedAt <= 0) return;
+		long expectedMs = (long) (decodedSamples / (double) channels / sampleRate * 1000);
+		long actualMs = System.currentTimeMillis() - job.startedAt;
+		if (expectedMs < 3000) return;                 // 太短，没法判断
+		if (actualMs * 3 >= expectedMs) return;        // 正常：实际耗时至少是应播时长的一半
+		throw new IOException("音频设备没真正出声（应播 " + expectedMs / 1000 + " 秒，实际 "
+				+ Math.max(0, actualMs / 1000) + " 秒；检查系统输出设备是否被占用）");
+	}
+
+	/** 「下回来的不是音频」的诊断信息：大小 + 头几个字节，够判断是空文件还是 HTML/JSON */
+	private static String emptyAudioReason(Path file) {
+		long size = 0;
+		String head = "";
+		try {
+			size = Files.size(file);
+			byte[] buf = new byte[16];
+			try (InputStream in = Files.newInputStream(file)) {
+				int n = in.read(buf);
+				if (n > 0) {
+					StringBuilder sb = new StringBuilder();
+					for (int i = 0; i < Math.min(n, 8); i++) sb.append(String.format("%02X ", buf[i]));
+					head = sb.toString().trim();
+				}
+			}
+		} catch (Exception ignored) {
+		}
+		return "没有解出任何音频（文件 " + size + " 字节，头部 " + (head.isEmpty() ? "空" : head) + "）";
 	}
 
 	private void playGeneric(Path file, Job job) throws Exception {
@@ -800,16 +898,28 @@ public final class AudioEngine {
 			int channels = Math.max(1, format.getChannels());
 			float sampleRate = format.getSampleRate();
 			byte[] buffer = new byte[16 * 1024];
+			long played = 0;
 			int n;
 			while (!job.cancelled && (n = in.read(buffer)) > 0) {
 				awaitResume(line, job);
 				if (job.cancelled) break;
 				if (pcm16) applyGain(buffer, n, job, sampleRate, channels);
 				line.write(buffer, 0, n);
+				played += n;
 			}
 			if (!job.cancelled) {
 				awaitResume(line, job);
 				line.drain();
+			}
+			/* 和 MP3 那条路一样：一个字节都没发出去就不算播过 */
+			if (played == 0 && !job.cancelled) throw new IOException(emptyAudioReason(file));
+			if (!job.cancelled && played > 0 && format.getFrameSize() > 0 && format.getFrameRate() > 0) {
+				long expectedMs = (long) (played / (double) format.getFrameSize() / format.getFrameRate() * 1000);
+				long actualMs = System.currentTimeMillis() - job.startedAt;
+				if (expectedMs >= 3000 && actualMs * 3 < expectedMs) {
+					throw new IOException("音频设备没真正出声（应播 " + expectedMs / 1000 + " 秒，实际 "
+							+ Math.max(0, actualMs / 1000) + " 秒；检查系统输出设备是否被占用）");
+				}
 			}
 		}
 	}

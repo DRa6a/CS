@@ -187,6 +187,19 @@ public class CuClient implements ClientModInitializer {
 		chat(message, false);
 	}
 
+	/**
+	 * 播放失败时在游戏内聊天空一行，省得「没声音也没提示」只能靠翻日志。
+	 * 由 AudioEngine 的播放线程调用，内部切回客户端线程再写聊天。
+	 */
+	public static void notifyPlaybackFailed(String title, String reason) {
+		Minecraft client = Minecraft.getInstance();
+		client.execute(() -> chat(Component.literal("[点歌台] ").withStyle(ChatFormatting.DARK_AQUA)
+				.append(Component.literal("《" + (title == null ? "?" : title) + "》没能播放：")
+						.withStyle(ChatFormatting.WHITE))
+				.append(Component.literal(reason == null ? "未知原因" : reason)
+						.withStyle(ChatFormatting.GRAY)), false));
+	}
+
 	private static void chat(Component component, boolean overlay) {
 		try {
 			Minecraft.getInstance().gui.chatListener().handleSystemMessage(component, overlay);
