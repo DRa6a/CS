@@ -209,7 +209,8 @@ git clone https://github.com/DRa6a/CS.git
 - 主题包下载后校验 SHA-256，**磁盘上只留一份**：`config/si/theme-pages/<id>.zip`（缓存）+ `<id>.json`（来源/哈希/版本），解压结果直接进内存，不再落一份展开的网页文件。通过 `/theme/<id>/` 以**同源页面**提供，主题可以使用全部网页功能（包括账号、网易云设置），没有沙箱/能力桥限制。
 - 信任边界：只有管理员在配置里列出的官方主题才会加载。第三方主题请自行审核代码后再加入清单。早期沙箱方案的研究记录见 [`docs/theme-security.md`](docs/theme-security.md)。
 - 下载失败但本地已有缓存时，沿用旧包继续提供（`/api/themes` 的状态会写「更新失败，沿用本地缓存：…」），不会因为一次网络抖动把主题整个挂掉。
-- 打开 `/` 选择主题；`/recover` 是主题包无法替换的内置页面，用来清掉选择并重新挑选。
+- 打开 `/` **直接进上次用的主题**（没选过就用 `themes.json` 的 `default`），不再每次都停在选择页；想换主题去 `/themes`（主题设置页里也有入口）。
+- `/recover` 是主题包无法替换的内置页面，用来清掉选择并回到清单重新挑。
 
 ```bash
 # 改完 web/ 后重新打包默认主题
@@ -364,7 +365,7 @@ curl -s http://127.0.0.1:8765/api/login \
 # → {"ok":true,"token":"…","tokenType":"Bearer","expiresIn":43200,"user":{…},"server":{…}}
 ```
 
-之后每个请求带上 `Authorization: Bearer <token>` 即可。token 有效期跟 `sessionHours` 一致（默认 12 小时），服务端重启后全部失效。`POST /api/logout` 注销当前 token。
+之后每个请求带上 `Authorization: Bearer <token>` 即可。token 有效期跟 `sessionHours` 一致（默认 12 小时）。令牌会落盘到 `config/si/sessions.json`，**服务端重启（改配置、换 jar、重开服）不会把人踢下线**，过期条目在读写时自动清掉。`POST /api/logout` 注销当前 token。
 
 ### 跨域（CORS）
 
