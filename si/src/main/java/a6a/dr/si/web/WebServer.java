@@ -93,6 +93,9 @@ public final class WebServer {
 	private final Map<String, String> etags = new ConcurrentHashMap<>();
 	/** 网页目录被替换后版本号变化，自动重新加载静态资源 */
 	private volatile long assetsVersion = -1L;
+	/** 宿主壳（登录、主题管理、恢复页）内置在 jar 里，任何主题都替换不了 */
+	private final Map<String, byte[]> hostAssets = new ConcurrentHashMap<>();
+	private final Map<String, byte[]> hostGzip = new ConcurrentHashMap<>();
 	private final Map<String, Long> cooldowns = new ConcurrentHashMap<>();
 	private final Map<String, Long> messageCooldowns = new ConcurrentHashMap<>();
 	private final Map<String, Deque<Long>> loginAttempts = new ConcurrentHashMap<>();
@@ -106,6 +109,7 @@ public final class WebServer {
 		this.config = config;
 		this.pages = pages;
 		this.webSettings = new WebSettingsStore(SiConfig.file().getParent().resolve("si").resolve("web-settings.json"));
+		loadHostAssets();
 		refreshAssets();
 		// HttpServer 绑在回环的随机端口，外层 WsHub 在配置的端口上转发：
 		// 普通请求交给 HttpServer，/ws 升级请求由 WsHub 自己处理，对外仍是一个端口。
@@ -422,36 +426,114 @@ public final class WebServer {
 		}
 	}
 
+	/**
+	 * 宿主壳 CSP：宿主本身不渲染主题 HTML，主题靠 iframe sandbox 隔离；
+	 * 这里要允许浏览器直连主题站下载 zip，也要允许 srcdoc 继承到 inline 脚本。
+	 */
+	private static final String HOST_CSP = "default-src 'self' https: data: blob:; "
+			+ "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; "
+			+ "img-src 'self' https: data:; connect-src 'self' https:; frame-src *; "
+			+ "object-src 'none'; base-uri 'none'";
+
+	private void loadHostAssets() {
+		for (String name : List.of("index.html", "host.css", "host.js")) {
+			try (InputStream in = WebServer.class.getResourceAsStream("/assets/si/host/" + name)) {
+				if (in == null) {
+					Si.LOGGER.error("缺少宿主壳资源: {}", name);
+					continue;
+				}
+				byte[] data = in.readAllBytes();
+				hostAssets.put(name, data);
+				byte[] small = gzip(data);
+				if (small != null && small.length < data.length) hostGzip.put(name, small);
+			} catch (IOException e) {
+				Si.LOGGER.error("读取宿主壳资源失败: {}", name, e);
+			}
+		}
+	}
+
 	private void handleStatic(HttpExchange exchange, String path) throws IOException {
 		if (!config.serveBuiltinPage) {
-			// 网页服务已关闭：只提供 /api/*，页面交给外置点歌台
 			sendText(exchange, 404, "点歌台网页服务已在 si.json 中关闭，API 仍可使用。");
 			return;
 		}
-		refreshAssets();
-		if (!pages.ready() || assets.isEmpty()) {
-			// 没有正确网页文件也不阻塞游戏：给出明确提示，API 照常可用
-			String html = "<!doctype html><html lang=\"zh-CN\"><meta charset=\"utf-8\">"
-					+ "<title>点歌台网页尚未就绪</title><body style=\"font:16px/1.8 system-ui;padding:48px;"
-					+ "max-width:720px;margin:auto;color:#eee;background:#18181c;border-radius:16px\">"
-					+ "<h1>点歌台网页尚未就绪</h1><p>服务器 API 已启动，但网页文件还没有部署成功。</p>"
-					+ "<p>状态：" + escapeHtml(pages.status()) + "</p>"
-					+ "<p>请在 si.json 中配置 <code>pageDownloadUrl</code> 指向网页 zip 压缩包，"
-					+ "或把网页文件放到 <code>config/si/web-pages/</code>。</p>"
-					+ "<p>下载与游戏并行进行，完成后刷新本页面即可。</p></body></html>";
-			sendText(exchange, 503, html, "text/html; charset=utf-8");
+		// 宿主壳固定从 jar 里出：登录、主题管理、/recover 都不会被主题包替换
+		if ("/host.css".equals(path) || "/host.js".equals(path)) {
+			serveHostAsset(exchange, path.substring(1));
 			return;
 		}
+		if (path.isEmpty() || "/".equals(path) || "/recover".equals(path)
+				|| "/chat".equals(path) || "/settings".equals(path) || "/api".equals(path)
+				|| "/index.html".equals(path)) {
+			serveHostIndex(exchange);
+			return;
+		}
+		if ("/favicon.ico".equals(path) || "/favicon.svg".equals(path)) {
+			exchange.sendResponseHeaders(204, -1);
+			return;
+		}
+		// 兼容旧地址：/theme/* 仍可看服务端部署的旧页面（新入口不再用它）
+		if (path.startsWith("/theme/")) {
+			serveLegacyTheme(exchange, path.substring("/theme/".length()));
+			return;
+		}
+		sendText(exchange, 404, "404 Not Found");
+	}
+
+	private void serveHostIndex(HttpExchange exchange) throws IOException {
+		byte[] data = hostAssets.get("index.html");
+		if (data == null) {
+			sendText(exchange, 503, "宿主壳资源缺失，请重新安装模组。", "text/html; charset=utf-8");
+			return;
+		}
+		exchange.getResponseHeaders().set("Content-Type", "text/html; charset=utf-8");
+		exchange.getResponseHeaders().set("Cache-Control", "no-store");
+		exchange.getResponseHeaders().set("Content-Security-Policy", HOST_CSP);
+		exchange.getResponseHeaders().set("X-Content-Type-Options", "nosniff");
+		exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
+		exchange.sendResponseHeaders(200, data.length);
+		try (OutputStream out = exchange.getResponseBody()) {
+			out.write(data);
+		}
+	}
+
+	private void serveHostAsset(HttpExchange exchange, String name) throws IOException {
+		byte[] data = hostAssets.get(name);
+		if (data == null) {
+			sendText(exchange, 404, "404 Not Found");
+			return;
+		}
+		String etag = etagOf(data);
+		exchange.getResponseHeaders().set("ETag", etag);
+		exchange.getResponseHeaders().set("Vary", "Accept-Encoding");
+		if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
+			exchange.sendResponseHeaders(304, -1);
+			return;
+		}
+		byte[] gz = hostGzip.get(name);
+		boolean useGzip = gz != null && acceptsGzip(exchange);
+		exchange.getResponseHeaders().set("Content-Type", name.endsWith(".css")
+				? "text/css; charset=utf-8" : "application/javascript; charset=utf-8");
+		exchange.getResponseHeaders().set("Cache-Control", "public, max-age=600");
+		if (useGzip) exchange.getResponseHeaders().set("Content-Encoding", "gzip");
+		byte[] body = useGzip ? gz : data;
+		exchange.sendResponseHeaders(200, body.length);
+		try (OutputStream out = exchange.getResponseBody()) {
+			out.write(body);
+		}
+	}
+
+	private void serveLegacyTheme(HttpExchange exchange, String path) throws IOException {
+		refreshAssets();
 		String name = switch (path) {
-			case "", "/" -> "index.html";
-			case "/chat" -> "chat.html";
-			case "/settings" -> "settings.html";
-			case "/api" -> "api.html";
-			case "/favicon.ico", "/favicon.svg" -> "assets/favicon.svg";
-			default -> path.substring(1);
+			case "", "index.html" -> "index.html";
+			case "chat", "chat.html" -> "chat.html";
+			case "settings", "settings.html" -> "settings.html";
+			case "api", "api.html" -> "api.html";
+			default -> path;
 		};
 		if (name.contains("..")) {
-			exchange.sendResponseHeaders(404, -1);
+			sendText(exchange, 404, "404 Not Found");
 			return;
 		}
 		byte[] data = assets.get(name);
@@ -459,29 +541,23 @@ public final class WebServer {
 			sendText(exchange, 404, "404 Not Found");
 			return;
 		}
-
 		String etag = etags.get(name);
 		if (etag != null) {
 			exchange.getResponseHeaders().set("ETag", etag);
 			exchange.getResponseHeaders().set("Vary", "Accept-Encoding");
-			// 内容没变就直接 304，别再传一遍几十 KB
 			if (etag.equals(exchange.getRequestHeaders().getFirst("If-None-Match"))) {
 				exchange.sendResponseHeaders(304, -1);
 				return;
 			}
 		}
-
 		byte[] gz = gzipped.get(name);
 		boolean useGzip = gz != null && acceptsGzip(exchange);
 		byte[] body = useGzip ? gz : data;
-
 		int dot = name.lastIndexOf('.');
 		String ext = dot < 0 ? "" : name.substring(dot + 1).toLowerCase(Locale.ROOT);
 		exchange.getResponseHeaders().set("Content-Type", MIME.getOrDefault(ext, "application/octet-stream"));
 		exchange.getResponseHeaders().set("Cache-Control", name.endsWith(".html") ? "no-store" : "public, max-age=600");
-		if (useGzip) {
-			exchange.getResponseHeaders().set("Content-Encoding", "gzip");
-		}
+		if (useGzip) exchange.getResponseHeaders().set("Content-Encoding", "gzip");
 		exchange.sendResponseHeaders(200, body.length);
 		try (OutputStream out = exchange.getResponseBody()) {
 			out.write(body);
@@ -535,6 +611,8 @@ public final class WebServer {
 		body.addProperty("externalMusicEnabled", SiCore.external() != null && SiCore.external().enabled());
 		body.addProperty("pageReady", pages.ready());
 		body.addProperty("pageStatus", pages.status());
+		// 宿主壳用它做默认主题地址；浏览器直接从该地址下载，不经过本服务
+		body.addProperty("themeDefaultUrl", config.pageDownloadUrl == null ? "" : config.pageDownloadUrl);
 		// 老字段保留在顶层；新网页从 server.startedAt 读启动时间戳
 		body.add("server", serverPayload());
 		JsonArray auth = new JsonArray();

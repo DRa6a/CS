@@ -174,8 +174,8 @@ git clone https://github.com/DRa6a/CS.git
 
 - `avatarUrl`：玩家头像模板，支持 `{name}` `{uuid}`，默认取 **LittleSkin**（`littleskin.cn`）；留空则不显示头像，也可以换成 `https://mc-heads.net/avatar/{name}/96` 之类
 - `neteaseLogin`：是否允许玩家在网页绑定自己的网易云账号（绑定后能播 VIP 歌）
-- `serveBuiltinPage`：是否在配置端口上提供网页（API 始终提供）。模组 jar 不再带网页文件，关掉后静态路径只给提示
-- `pageDownloadUrl`：网页 zip 压缩包的下载地址。留空表示使用本地已部署文件；首次运行或 `config/si/web-pages/` 缺文件时异步下载，开服时若地址变化会先用 HEAD 的 `X-Checksum-Sha256` / `Digest` / SHA-256 形式的 ETag，或 `<地址>.sha256` 小文件比对哈希，一致就不下载整包。下载进度、哈希和部署结果都会打到终端，下载不阻塞游戏
+- `serveBuiltinPage`：是否在配置端口上提供宿主壳（登录 / 主题管理 / 恢复页），API 始终提供
+- `pageDownloadUrl`：**默认主题** zip 的下载地址。宿主壳把它作为初始主题地址发给浏览器；主题由浏览器直接下载，不经过服务端转发。可留空，留空时用仓库自带的默认地址
 - `trustedOriginCheck`：**默认开启**，REST 和 WebSocket 都只接受来自 `displayUrl` 控制台地址的请求；关掉才退回旧版「按同源/白名单」行为。旧配置里的 `["*"]` 默认值会在升级时自动收敛为「只信任控制台地址」
 - `corsOrigins`：允许哪些外部网页调用接口。默认空（只有控制台地址）；写具体来源如 `["https://me.github.io"]` 可放行外置页，`["*"]` 表示任意站点。本地双击打开的 html 来源是字符串 `null`，需要时把它写进列表
 - `trustedOrigins`：允许连接 `/ws` 的额外来源，默认空（只有控制台地址），格式同上。鉴权仍走 token / Cookie，这里只挡跨站建连
@@ -185,27 +185,23 @@ git clone https://github.com/DRa6a/CS.git
 - `eventHistorySize`：事件环形缓冲保留多少条（50~5000，默认 400），只在内存里，重启清空
 - `fallbackEnabled` / `fallbackUrlTemplate` / `fallbackJsonField`：备用音源，见下
 
-### 网页文件从哪来
+### 主题包与网页切换
 
-网页源码放在仓库根目录 `web/`，**不再打进模组 jar**。自己托管时：
+模组 jar 里只有**宿主壳**（登录、主题管理、恢复页），网页本身是主题包。主题包由浏览器直接下载并缓存在 IndexedDB，**不经过服务端**；主题地址随账号保存到 `/api/settings`，换浏览器后需要手动重新下载。
+
+- 打开 `/` 登录后在右上角「主题」里填 HTTPS zip 地址即可安装；「重新下载」用于换浏览器或主题内容更新；「恢复默认」/ `/recover` 会清空自定义主题并回到默认主题。
+- 主题运行在 `sandbox="allow-scripts"` 的 iframe 里，拿不到 token、Cookie、宿主 DOM 或 localStorage；只能按 `theme.json` 声明的权限通过能力桥调接口。发消息/点歌必须由宿主弹窗确认，主题不能自行群发。安全模型见 [`docs/theme-security.md`](docs/theme-security.md)。
+- 主题包格式：`theme.json`（id/name/version/entry/permissions）+ 网页文件，打成 zip。仓库自带 [`themes/default`](themes/default/theme.json)。
 
 ```bash
-# 方式一：普通网页包
-python tools/pack-web.py            # 生成 dist/si-web.zip 和 dist/si-web.zip.sha256
-# 方式二：主题包（带 theme.json 元数据，适合多套网页切换）
+# 改完 web/ 后重新打包默认主题
 python tools/pack-theme.py default --name "默认主题" --repo DRa6a/CS --branch main
-# 产物在 themes/default/：si-web.zip、si-web.zip.sha256、theme.json
+# 生成 themes/default/si-web.zip、si-web.zip.sha256、theme.json
 ```
 
-把 zip 和 `.sha256` 传到任意静态托管（或直接提交到 GitHub 仓库），再把下载地址填进 `si.json` 的 `pageDownloadUrl`。仓库已带第一个主题包 [`themes/default`](themes/default/theme.json)，可直接用：
+`node tools/export-web.js <目标目录> [服务器地址]` 仍可把 `web/` 导出成普通静态站，供不经过宿主壳的场景使用。
 
-```json
-"pageDownloadUrl": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/default/si-web.zip"
-```
-
-服务端会优先读同目录的 `si-web.zip.sha256` 判断是否需要下载；GitHub Raw 或 jsDelivr 都适用。也可以 `node tools/export-web.js <目标目录> [服务器地址]` 导出到静态站。服务端把下载到的包解压部署到 `config/si/web-pages/`，所有页面都由同一套 `/api/*` 接口驱动。网页目录没有正确文件且没有下载地址时，终端会提示，打开部署地址也会看到提示页，但游戏照常运行、API 照常可用。
-
-登录页不再提供服务器地址输入框：服务器地址只由控制台链接的 `?api=<服务器地址>` 参数（或部署时写入的 `web/assets/js/config.js`）决定。`/si url` 和进服提示给出的就是带 `?api=` 的控制台链接。
+登录页不提供服务器地址输入框：服务器地址只由控制台链接的 `?api=<服务器地址>` 参数（或部署时写入的 `web/assets/js/config.js`）决定。`/si url` 和进服提示给出的就是带 `?api=` 的控制台链接。
 
 ### 备用音源（可选）
 

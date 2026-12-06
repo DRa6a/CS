@@ -1,0 +1,16 @@
+{
+  "id": "default",
+  "name": "默认主题",
+  "version": "2.1.3",
+  "entry": "index.html",
+  "permissions": [
+    "read:server",
+    "read:songs",
+    "read:players",
+    "read:chat",
+    "read:playing",
+    "ui:compose-chat",
+    "action:request-song"
+  ],
+  "minHost": 1
+}

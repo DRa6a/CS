@@ -79,8 +79,8 @@ public class Si implements ModInitializer {
 				return;
 			}
 			try {
-				// 下载和游戏进程并行，不阻塞开服；网页没准备好时 API 照常工作
-				pages.startAsync();
+				// 网页主题改由浏览器直接下载，服务端只提供宿主壳和 API；
+				// pages 保留给 /theme/* 旧地址与健康状态查询，不再主动下载。
 				WebServer web = new WebServer(SiCore.config(), pages);
 				web.start();
 				SiCore.web = web;
