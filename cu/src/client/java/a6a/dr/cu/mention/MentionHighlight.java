@@ -92,7 +92,7 @@ public final class MentionHighlight {
 	}
 
 	/** 文本里的 {@code @名字}：名字按 MC 用户名规则取，最长 16 位 */
-	private static final Pattern AT_NAME = Pattern.compile("@([A-Za-z0-9_]{1,16})");
+	private static final Pattern AT_NAME = Pattern.compile("@([A-Za-z0-9_]{1,16})(?![A-Za-z0-9_])");
 	/** 头像序列每帧都要用，按名字缓存一份，别在渲染循环里反复构造 Component */
 	private static final Map<String, FormattedCharSequence> HEAD_CACHE = new java.util.concurrent.ConcurrentHashMap<>();
 
@@ -219,16 +219,16 @@ public final class MentionHighlight {
 
 	// ---------------------------------------------------------------- 内部实现
 
-	/** 柔和脉动：在原色与「偏亮一档」之间平滑过渡，不再压暗成难看的暗色 */
+	/** 柔和脉动：在原色与更亮一档之间平滑过渡；幅度足够大，肉眼能看出在闪 */
 	private static int pulse(int rgb) {
 		double phase = (System.currentTimeMillis() % BLINK_PERIOD_MS) / (double) BLINK_PERIOD_MS;
 		double t = (1.0 + Math.cos(2.0 * Math.PI * phase)) / 2.0;
 		int r = (rgb >> 16) & 0xFF;
 		int g = (rgb >> 8) & 0xFF;
 		int b = rgb & 0xFF;
-		int brightR = (int) (r + (255 - r) * 0.5 * t);
-		int brightG = (int) (g + (255 - g) * 0.5 * t);
-		int brightB = (int) (b + (255 - b) * 0.5 * t);
+		int brightR = (int) (r + (255 - r) * t);
+		int brightG = (int) (g + (255 - g) * t);
+		int brightB = (int) (b + (255 - b) * t);
 		return (brightR << 16) | (brightG << 8) | brightB;
 	}
 
@@ -270,8 +270,15 @@ public final class MentionHighlight {
 		return !mentionRanges(text, name).isEmpty();
 	}
 
+	/**
+	 * 玩家名只允许 ASCII 字母数字下划线（MC 用户名规则）。
+	 * 之前用 {@code Character.isLetterOrDigit} 会把中文也算成名字字符，
+	 * 导致「@名字你好」这类紧跟中文的 @ 被判定成无效提及 —— 提示音和高亮都丢失。
+	 */
 	private static boolean isNameChar(char c) {
-		return c == '_' || Character.isLetterOrDigit(c);
+		return c == '_'
+				|| (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+				|| (c >= '0' && c <= '9');
 	}
 
 	private static int indexOfIgnoreCase(CharSequence text, String needle, int from) {

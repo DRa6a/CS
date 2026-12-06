@@ -14,17 +14,26 @@ public final class MentionState {
 	private static int selected;
 	/** 程序化改写输入框期间为 true */
 	private static boolean rewriting;
+	/** 正在用 ↑/↓ 翻聊天历史：此时输入框里可能带 @，但不该弹补全面板吞掉方向键 */
+	private static boolean historyNavigating;
 
 	private static int panelX;
 	private static int panelY;
 	private static int panelW;
 	private static int rowH;
+	/** 当前可见行数（面板高度有限，候选多于这个数时滚动） */
 	private static int rowCount;
+	/** 滚动偏移：第一个可见候选的下标 */
+	private static int scrollOffset;
 
 	private MentionState() {
 	}
 
 	public static void update(String input, int cursor) {
+		if (historyNavigating) {
+			clear();
+			return;
+		}
 		if (CuClient.config == null || !CuClient.config.mentionEnabled
 				|| !MentionService.shouldTrigger(input, cursor)) {
 			clear();
@@ -38,6 +47,7 @@ public final class MentionState {
 		matches = found;
 		if (selected >= matches.size()) selected = matches.size() - 1;
 		if (selected < 0) selected = 0;
+		if (scrollOffset >= matches.size()) scrollOffset = Math.max(0, matches.size() - 1);
 		active = true;
 	}
 
@@ -45,6 +55,7 @@ public final class MentionState {
 		active = false;
 		matches = List.of();
 		selected = 0;
+		scrollOffset = 0;
 		rowCount = 0;
 	}
 
@@ -67,6 +78,13 @@ public final class MentionState {
 	public static void move(int delta) {
 		if (matches.isEmpty()) return;
 		selected = (selected + delta + matches.size()) % matches.size();
+		int visible = Math.max(1, rowCount);
+		if (selected < scrollOffset) scrollOffset = selected;
+		else if (selected >= scrollOffset + visible) scrollOffset = selected - visible + 1;
+	}
+
+	public static int scrollOffset() {
+		return scrollOffset;
 	}
 
 	public static void setPanel(int x, int y, int width, int rowHeight, int rows) {
@@ -83,7 +101,8 @@ public final class MentionState {
 		if (mouseX < panelX || mouseX > panelX + panelW) return -1;
 		if (mouseY < panelY || mouseY > panelY + rowCount * rowH + 4) return -1;
 		int index = (int) ((mouseY - panelY - 2) / rowH);
-		return index >= 0 && index < rowCount ? index : -1;
+		index += scrollOffset;
+		return index >= scrollOffset && index < scrollOffset + rowCount && index < matches.size() ? index : -1;
 	}
 
 	/** 把选中玩家名插入到 @ 之后 */
@@ -117,5 +136,20 @@ public final class MentionState {
 	/** 是否正在程序化改写输入框内容 */
 	public static boolean isRewriting() {
 		return rewriting;
+	}
+
+	/** ↑/↓ 翻历史期间压住补全面板，避免历史里带 @ 的消息把方向键吞掉 */
+	public static void suppressForHistory() {
+		historyNavigating = true;
+		clear();
+	}
+
+	/** 玩家重新开始打字 / 点击输入框时恢复补全 */
+	public static void resumeFromHistory() {
+		historyNavigating = false;
+	}
+
+	public static boolean isHistoryNavigating() {
+		return historyNavigating;
 	}
 }

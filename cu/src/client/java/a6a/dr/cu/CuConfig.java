@@ -126,6 +126,12 @@ public final class CuConfig {
 	 */
 	public String mentionAvatar = AVATAR_AUTO;
 
+	/**
+	 * 网页在线玩家头像模板（TAB 列表 / @ 候选），{name} 会替换成玩家名。
+	 * 默认走 LittleSkin（和网页端一致）；留空或格式不对会回退到默认值。
+	 */
+	public String webAvatarUrl = "https://littleskin.cn/avatar/player/{name}?size=96";
+
 	/** 是否已把时间轴旧默认键 M 一次性迁移为 =（老 options.txt 会保留旧绑定） */
 	public boolean timelineKeyMigrated = false;
 
@@ -177,6 +183,9 @@ public final class CuConfig {
 			mentionHighlightColor = "aqua";
 		}
 		if (mentionAvatar == null || !AVATAR_MODES.contains(mentionAvatar)) mentionAvatar = AVATAR_AUTO;
+		if (webAvatarUrl == null || webAvatarUrl.isBlank() || !webAvatarUrl.contains("{name}")) {
+			webAvatarUrl = "https://littleskin.cn/avatar/player/{name}?size=96";
+		}
 	}
 
 	/** 名单模式按点歌人判断（忽略大小写）；非名单模式恒为 true */

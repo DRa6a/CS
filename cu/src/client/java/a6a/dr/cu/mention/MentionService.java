@@ -44,7 +44,7 @@ public final class MentionService {
 		return input.substring(0, Math.min(cursor, input.length())).lastIndexOf('@');
 	}
 
-	/** 匹配到的玩家名（最多 8 个，按名字排序） */
+	/** 匹配到的玩家名（最多 32 个，按名字排序） */
 	public static List<String> matches(String input, int cursor) {
 		Minecraft minecraft = Minecraft.getInstance();
 		if (minecraft.getConnection() == null) return List.of();
@@ -72,8 +72,8 @@ public final class MentionService {
 			}
 		}
 		names.sort(String.CASE_INSENSITIVE_ORDER);
-		if (names.size() > 8) {
-			return new ArrayList<>(names.subList(0, 8));
+		if (names.size() > 32) {
+			return new ArrayList<>(names.subList(0, 32));
 		}
 		return names;
 	}

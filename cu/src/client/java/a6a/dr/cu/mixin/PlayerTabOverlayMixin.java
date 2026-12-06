@@ -1,6 +1,7 @@
 package a6a.dr.cu.mixin;
 
 import a6a.dr.cu.mention.WebOnlineRegistry;
+import a6a.dr.cu.mention.WebSkinTextures;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -8,8 +9,8 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.PlayerFaceExtractor;
 import net.minecraft.client.gui.components.PlayerTabOverlay;
 import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 import net.minecraft.world.scores.Objective;
 import net.minecraft.world.scores.Scoreboard;
 import org.spongepowered.asm.mixin.Mixin;
@@ -82,12 +83,12 @@ public abstract class PlayerTabOverlayMixin {
 		int x = screenWidth / 2 - width / 2;
 
 		graphics.fill(x - 1, y, x + width + 1, y + webNames.size() * rowHeight + 1, 0x99000000);
-		var skin = DefaultPlayerSkin.getDefaultSkin();
 		for (int i = 0; i < webNames.size(); i++) {
 			int rowY = y + i * rowHeight;
-			/* 网页玩家没有皮肤，用原版默认皮肤头，至少和上面几行的排版对齐 */
-			PlayerFaceExtractor.extractRenderState(graphics, skin, x + 1, rowY, faceSize);
 			String name = webNames.get(i);
+			/* 网页玩家走皮肤站头像（加载中先显示默认皮肤），不再永远是 Steve */
+			Identifier skin = WebSkinTextures.get(name);
+			PlayerFaceExtractor.extractRenderState(graphics, skin, x + 1, rowY, faceSize, true, false, -1);
 			graphics.text(font, name, x + textOffset + 1, rowY, 0xFFFFFFFF);
 			graphics.text(font, TAG, x + width - tagWidth - 2, rowY, 0xFF909090);
 		}
