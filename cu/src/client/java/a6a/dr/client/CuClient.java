@@ -54,8 +54,11 @@ public class CuClient implements ClientModInitializer {
 		ClientPlayNetworking.registerGlobalReceiver(Packets.Play.TYPE, (payload, context) -> {
 			String mode = config.receiveMode;
 			if (CuConfig.RECEIVE_OFF.equals(mode) || !config.allowsRequester(payload.requester())) {
-				// 不接收 / 名单不匹配：直接告诉服务端「已播完」，本地不播
-				reportDone(payload);
+				/* 不接收 / 名单不匹配：本地不播。这里必须报「失败」并带上原因——
+				   以前报的是「已播完」，网页上看就像这首已经放过了，其实一声都没响。 */
+				reportRejected(payload, CuConfig.RECEIVE_OFF.equals(mode)
+						? "本机设置为不接收点歌"
+						: "点歌人不在接收名单里");
 				return;
 			}
 			if (CuConfig.RECEIVE_MANUAL.equals(mode)) {
@@ -152,14 +155,20 @@ public class CuClient implements ClientModInitializer {
 		}
 	}
 
-	/** 拒绝 / 不接收的歌按「已播完」回报，避免服务端一直挂在排队中 */
-	public static void reportDone(Packets.Play payload) {
+	/**
+	 * 本地不播（不接收 / 名单未命中 / 手动拒绝）时回报「失败」+ 原因。
+	 *
+	 * <p>以前这里报的是「已播完」，网页上看着像这首已经放过了；改成失败后
+	 * 历史里显示「失败」，鼠标悬停能看到具体原因，也不会被算成播放完成。</p>
+	 */
+	public static void reportRejected(Packets.Play payload, String reason) {
 		Minecraft client = Minecraft.getInstance();
 		client.execute(() -> {
 			try {
 				if (ClientPlayNetworking.canSend(Packets.Status.TYPE)) {
 					ClientPlayNetworking.send(new Packets.Status(
-							payload.requestId(), AudioEngine.STATE_DONE, ""));
+							payload.requestId(), AudioEngine.STATE_FAILED,
+							reason == null || reason.isBlank() ? "未播放" : reason));
 				}
 			} catch (Exception ignored) {
 			}

@@ -109,8 +109,8 @@ public final class PlayRequestScreen extends Screen {
 	}
 
 	private void reject() {
-		// 取消点歌按「已播完」回报；服务端不再有「被切掉」这一状态
-		CuClient.reportDone(payload);
+		// 拒绝就是没播：报「失败」+ 原因，别再让网页显示成「已播完」
+		CuClient.reportRejected(payload, "点歌被拒绝");
 		finish();
 	}
 
