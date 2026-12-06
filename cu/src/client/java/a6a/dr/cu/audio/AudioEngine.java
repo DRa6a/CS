@@ -964,11 +964,18 @@ public final class AudioEngine {
 	 */
 	private final class PcmTail {
 		private final short[] data;
+		/** 末尾留出来做淡出的采样数：这部分一直压在缓冲里，等歌结束时才吐 */
+		private final int reserve;
 		private int head;
 		private int size;
 
-		PcmTail(int capacity) {
-			data = new short[Math.max(16, capacity)];
+		PcmTail(int reserve) {
+			this.reserve = Math.max(16, reserve);
+			/* 环形缓冲必须比「保留量」大一截：以前 data 长度 == 保留量，
+			   push 又把 size 卡在 data.length，于是 size - data.length 恒为 0，
+			   一个采样都吐不出去 —— 整首歌只在最后写了几毫秒淡出，
+			   表现就是「没声音，然后瞬间播完」。 */
+			data = new short[this.reserve * 2];
 		}
 
 		void push(short[] source, int count) {
@@ -979,8 +986,9 @@ public final class AudioEngine {
 			}
 		}
 
+		/** 除了留给淡出的那一段，其它都可以吐出去 */
 		int ready() {
-			return Math.max(0, size - data.length);
+			return Math.max(0, size - reserve);
 		}
 
 		int size() {
