@@ -31,19 +31,25 @@ import java.util.concurrent.Executors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
+import java.util.zip.ZipOutputStream;
 
 /**
  * 官方主题包管理。
  *
  * <p>主题清单在 {@code config/si/themes.json}，改完保存即生效（网页每次请求
- * {@code /api/themes} 都会检查文件时间；有变化就异步下载/部署新包，不重启服务器、
- * 不阻塞游戏线程）。主题包解压到 {@code config/si/theme-pages/<id>/}，由 WebServer
- * 以同源页面提供，因此主题拥有完整网页能力，不再走沙箱/能力桥。</p>
+ * {@code /api/themes} 都会检查文件时间；有变化就异步下载新包，不重启服务器、
+ * 不阻塞游戏线程）。主题包在磁盘上只留一份：{@code config/si/theme-pages/<id>.zip}
+ * （缓存，重启不用重新下载）+ {@code <id>.json}（来源 / 哈希 / 版本），
+ * 解压结果直接进内存，不再落一份展开的网页文件。WebServer 以同源页面提供，
+ * 因此主题拥有完整网页能力，不再走沙箱/能力桥。</p>
  */
 public final class ThemeManager {
 	private static final Gson GSON = new Gson();
 	private static final String CONFIG_NAME = "themes.json";
-	private static final String META_NAME = "theme-source.json";
+	/** 缓存的主题包：theme-pages/&lt;id&gt;.zip */
+	private static final String ZIP_SUFFIX = ".zip";
+	/** 缓存元数据：theme-pages/&lt;id&gt;.json（来源 / 哈希 / 名字 / 版本） */
+	private static final String META_SUFFIX = ".json";
 	private static final List<String> REQUIRED = List.of("index.html", "assets/css/app.css", "assets/js/core.js");
 	private static final long MAX_ZIP_BYTES = 128L * 1024 * 1024;
 	private static final int MAX_ENTRIES = 512;
@@ -163,33 +169,33 @@ public final class ThemeManager {
 
 	private void sync(ThemeEntry entry, ThemeState state) {
 		try {
-			Path dir = pagesRoot.resolve(entry.id());
-			Path meta = dir.resolve(META_NAME);
-			boolean deployed = Files.isRegularFile(dir.resolve("index.html"));
+			Path zip = pagesRoot.resolve(entry.id() + ZIP_SUFFIX);
+			Path meta = pagesRoot.resolve(entry.id() + META_SUFFIX);
+			migrateLegacyDir(pagesRoot.resolve(entry.id()), zip, meta);
 			String url = normalizeUrl(entry.url());
-			String installedUrl = "", installedSha = "";
-			if (Files.isRegularFile(meta)) {
-				JsonObject m = JsonParser.parseString(Files.readString(meta, StandardCharsets.UTF_8)).getAsJsonObject();
-				installedUrl = text(m, "url", "");
-				installedSha = text(m, "sha256", "");
-			}
-			if (deployed && url.equals(normalized(installedUrl))
-					&& (entry.sha256().isEmpty() || entry.sha256().equals(installedSha))) {
-				state.sha256 = installedSha;
-				state.installedUrl = installedUrl;
-				/* 已部署且没变，不重新下载：名字/版本从磁盘上的 theme.json 读回来，
-				   否则重启后 /api/themes 的 version 会变成空字符串。 */
-				applyManifest(state, dir);
-				state.status = "已就绪";
-				loadAssets(entry.id(), state);
-				state.ready = true;
-				return;
+			Cached cached = readMeta(meta);
+			boolean haveZip = Files.isRegularFile(zip);
+			if (haveZip && url.equals(normalized(cached.url()))
+					&& (entry.sha256().isEmpty() || entry.sha256().equals(cached.sha256()))) {
+				/* 缓存包还在、来源没变：先按配置哈希复核一遍（防止文件被手改），再直接用 */
+				String actual = sha256(zip);
+				if (entry.sha256().isEmpty() || entry.sha256().equals(actual)) {
+					applyAssets(state, readZip(zip), cached.name());
+					state.sha256 = actual;
+					state.installedUrl = url;
+					state.status = "已就绪";
+					state.ready = true;
+					return;
+				}
+				Si.LOGGER.warn("主题 {} 缓存包哈希不符（配置 {}，实际 {}），重新下载", entry.id(), entry.sha256(), actual);
 			}
 			if (url.isEmpty()) {
-				if (deployed) {
-					state.status = "已就绪（本地目录）";
-					applyManifest(state, dir);
-					loadAssets(entry.id(), state);
+				if (haveZip) {
+					/* 没配下载地址就只用本地缓存包（手动放进 theme-pages/<id>.zip） */
+					applyAssets(state, readZip(zip), cached.name());
+					state.sha256 = cached.sha256().isEmpty() ? sha256(zip) : cached.sha256();
+					state.installedUrl = "";
+					state.status = "已就绪（本地缓存）";
 					state.ready = true;
 				} else {
 					state.status = "缺少网页文件且没有下载地址";
@@ -199,72 +205,114 @@ public final class ThemeManager {
 			}
 			state.status = "正在下载…";
 			Path tmp = pagesRoot.resolve(entry.id() + ".zip.part");
-			download(url, tmp);
-			String sha = sha256(tmp);
-			if (!entry.sha256().isEmpty() && !entry.sha256().equals(sha)) {
-				state.status = "主题包 SHA-256 与配置不一致：" + sha;
-				Si.LOGGER.warn("主题 {} 哈希不一致：配置 {}，实际 {}", entry.id(), entry.sha256(), sha);
+			try {
+				download(url, tmp);
+				String sha = sha256(tmp);
+				if (!entry.sha256().isEmpty() && !entry.sha256().equals(sha)) {
+					Files.deleteIfExists(tmp);
+					throw new IOException("SHA-256 与配置不一致：" + sha);
+				}
+				/* 先解析再替换缓存：包坏了不至于把还能用的旧包冲掉 */
+				Map<String, byte[]> map = readZip(tmp);
+				requireFiles(map);
+				Files.createDirectories(pagesRoot);
+				Files.move(tmp, zip, StandardCopyOption.REPLACE_EXISTING);
+				applyAssets(state, map, entry.name());
+				state.sha256 = sha;
+				state.installedUrl = url;
+				state.status = "已就绪";
+				state.ready = true;
+				writeMeta(meta, url, sha, state.name, state.version);
+				Si.LOGGER.info("官方主题已就绪：{}（{}，SHA-256={}）", entry.id(), url, sha);
+			} catch (Exception e) {
 				Files.deleteIfExists(tmp);
-				return;
+				if (!haveZip) throw e;
+				/* 下载/校验失败但有能用的旧包：继续用缓存，别让主题整个挂掉 */
+				applyAssets(state, readZip(zip), cached.name());
+				state.sha256 = cached.sha256().isEmpty() ? sha256(zip) : cached.sha256();
+				state.installedUrl = cached.url();
+				state.status = "更新失败，沿用本地缓存：" + e.getMessage();
+				state.ready = true;
+				Si.LOGGER.warn("主题 {} 更新失败，沿用本地缓存：{}", entry.id(), e.toString());
 			}
-			Path staging = pagesRoot.resolve(entry.id() + "-staging");
-			unpack(tmp, staging);
-			Files.deleteIfExists(tmp);
-			JsonObject manifest = readManifest(staging);
-			if (!manifest.has("name") || manifest.get("name").getAsString().isBlank()) {
-				manifest.addProperty("name", entry.name());
-			}
-			Files.createDirectories(dir.getParent());
-			deleteQuietly(dir);
-			Files.move(staging, dir);
-			JsonObject m = new JsonObject();
-			m.addProperty("url", url);
-			m.addProperty("sha256", sha);
-			m.addProperty("installedAt", System.currentTimeMillis());
-			Files.createDirectories(dir);
-			Files.writeString(dir.resolve(META_NAME), GSON.toJson(m), StandardCharsets.UTF_8);
-			state.sha256 = sha;
-			state.installedUrl = url;
-			state.name = manifest.has("name") ? manifest.get("name").getAsString() : entry.name();
-			state.version = manifest.has("version") ? manifest.get("version").getAsString() : "";
-			state.status = "已就绪";
-			loadAssets(entry.id(), state);
-			state.ready = true;
-			Si.LOGGER.info("官方主题已部署：{}（{}，SHA-256={}）", entry.id(), url, sha);
 		} catch (Exception e) {
 			state.status = "主题更新失败：" + e.getMessage();
 			Si.LOGGER.warn("更新主题 {} 失败：{}", entry.id(), e.toString());
 		}
 	}
 
-	private void loadAssets(String id, ThemeState state) throws IOException {
-		Path dir = pagesRoot.resolve(id);
+	/** 缓存元数据：来源地址、包哈希、主题名（版本从包里的 theme.json 读） */
+	private record Cached(String url, String sha256, String name) {
+	}
+
+	private Cached readMeta(Path meta) {
+		if (!Files.isRegularFile(meta)) return new Cached("", "", "");
+		try {
+			JsonObject m = JsonParser.parseString(Files.readString(meta, StandardCharsets.UTF_8)).getAsJsonObject();
+			return new Cached(text(m, "url", ""), text(m, "sha256", ""), text(m, "name", ""));
+		} catch (Exception e) {
+			return new Cached("", "", "");
+		}
+	}
+
+	private void writeMeta(Path meta, String url, String sha, String name, String version) {
+		try {
+			JsonObject m = new JsonObject();
+			m.addProperty("url", url);
+			m.addProperty("sha256", sha);
+			m.addProperty("name", name);
+			m.addProperty("version", version);
+			m.addProperty("installedAt", System.currentTimeMillis());
+			Files.createDirectories(meta.getParent());
+			Files.writeString(meta, GSON.toJson(m), StandardCharsets.UTF_8);
+		} catch (IOException e) {
+			Si.LOGGER.warn("写入主题元数据失败：{}", e.toString());
+		}
+	}
+
+	/** 主题包只在内存里用：解析成 文件名→字节，不再往磁盘解一份。 */
+	private static Map<String, byte[]> readZip(Path zip) throws IOException {
 		Map<String, byte[]> map = new LinkedHashMap<>();
-		try (Stream<Path> files = Files.walk(dir)) {
-			for (Path path : files.filter(Files::isRegularFile).toList()) {
-				String name = dir.relativize(path).toString().replace('\\', '/');
-				if (name.equals(META_NAME)) continue;
-				map.put(name, Files.readAllBytes(path));
+		int entries = 0;
+		try (ZipInputStream in = new ZipInputStream(Files.newInputStream(zip))) {
+			ZipEntry entry;
+			while ((entry = in.getNextEntry()) != null) {
+				if (entry.isDirectory()) continue;
+				if (++entries > MAX_ENTRIES) throw new IOException("压缩包条目过多");
+				String name = entry.getName().replace('\\', '/');
+				while (name.startsWith("./")) name = name.substring(2);
+				if (name.isEmpty() || name.startsWith("/") || name.contains("..")) {
+					throw new IOException("压缩包包含非法路径：" + entry.getName());
+				}
+				if (map.containsKey(name)) continue;
+				map.put(name, in.readAllBytes());
 			}
 		}
+		return map;
+	}
+
+	private static void requireFiles(Map<String, byte[]> map) throws IOException {
+		for (String required : REQUIRED) {
+			if (!map.containsKey(required)) throw new IOException("主题包缺少文件：" + required);
+		}
+	}
+
+	/** 把解析出来的文件放进内存状态，名字/版本以包里的 theme.json 为准。 */
+	private static void applyAssets(ThemeState state, Map<String, byte[]> map, String fallbackName) {
+		JsonObject manifest = manifestOf(map);
+		String name = manifest.has("name") && !manifest.get("name").getAsString().isBlank()
+				? manifest.get("name").getAsString() : fallbackName;
+		if (name != null && !name.isBlank()) state.name = name;
+		state.version = manifest.has("version") ? manifest.get("version").getAsString() : "";
 		state.assets = Map.copyOf(map);
 		state.versionNo++;
 	}
 
-	/** 从已部署目录的 theme.json 取名字/版本（重新下载和「已在本地」两条路都要用）。 */
-	private void applyManifest(ThemeState state, Path dir) {
-		JsonObject manifest = readManifest(dir);
-		if (manifest.has("name") && !manifest.get("name").getAsString().isBlank()) {
-			state.name = manifest.get("name").getAsString();
-		}
-		state.version = manifest.has("version") ? manifest.get("version").getAsString() : "";
-	}
-
-	private JsonObject readManifest(Path dir) {
-		Path file = dir.resolve("theme.json");
-		if (!Files.isRegularFile(file)) return new JsonObject();
+	private static JsonObject manifestOf(Map<String, byte[]> map) {
+		byte[] raw = map.get("theme.json");
+		if (raw == null) return new JsonObject();
 		try {
-			return JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8)).getAsJsonObject();
+			return JsonParser.parseString(new String(raw, StandardCharsets.UTF_8)).getAsJsonObject();
 		} catch (Exception e) {
 			return new JsonObject();
 		}
@@ -331,26 +379,40 @@ public final class ThemeManager {
 		}
 	}
 
-	private static void unpack(Path zip, Path staging) throws IOException {
-		deleteQuietly(staging);
-		Files.createDirectories(staging);
-		Path root = staging.toAbsolutePath().normalize();
-		int entries = 0;
-		try (ZipInputStream in = new ZipInputStream(Files.newInputStream(zip))) {
-			ZipEntry entry;
-			while ((entry = in.getNextEntry()) != null) {
-				if (entry.isDirectory()) continue;
-				if (++entries > MAX_ENTRIES) throw new IOException("压缩包条目过多");
-				String name = entry.getName().replace('\\', '/');
-				while (name.startsWith("./")) name = name.substring(2);
-				Path target = root.resolve(name).normalize();
-				if (!target.startsWith(root)) throw new IOException("压缩包包含非法路径：" + entry.getName());
-				Files.createDirectories(target.getParent());
-				Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+	/**
+	 * 老版本会把主题解压成 {@code theme-pages/<id>/} 目录，磁盘上等于存了两份网页文件。
+	 * 这里把它打包成 {@code <id>.zip} 缓存再删掉目录，之后只从 zip 读进内存。
+	 */
+	private static void migrateLegacyDir(Path dir, Path zip, Path meta) {
+		if (!Files.isDirectory(dir)) return;
+		try {
+			if (!Files.isRegularFile(zip)) {
+				Files.createDirectories(zip.getParent());
+				Path root = dir.toAbsolutePath().normalize();
+				try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(zip));
+						Stream<Path> files = Files.walk(root)) {
+					for (Path path : files.filter(Files::isRegularFile).toList()) {
+						String name = root.relativize(path).toString().replace('\\', '/');
+						out.putNextEntry(new ZipEntry(name));
+						Files.copy(path, out);
+						out.closeEntry();
+					}
+				}
+				Si.LOGGER.info("已把旧的主题目录打包成缓存：{}", zip.getFileName());
+				if (!Files.isRegularFile(meta)) {
+					JsonObject m = new JsonObject();
+					m.addProperty("url", "");
+					m.addProperty("sha256", sha256(zip));
+					m.addProperty("name", "");
+					m.addProperty("version", "");
+					m.addProperty("installedAt", System.currentTimeMillis());
+					Files.writeString(meta, GSON.toJson(m), StandardCharsets.UTF_8);
+				}
 			}
-		}
-		for (String required : REQUIRED) {
-			if (!Files.isRegularFile(staging.resolve(required))) throw new IOException("主题包缺少文件：" + required);
+			/* 打包失败就留着目录，别把能用的文件删了 */
+			if (Files.isRegularFile(zip)) deleteQuietly(dir);
+		} catch (IOException e) {
+			Si.LOGGER.warn("迁移旧主题目录 {} 失败：{}", dir.getFileName(), e.toString());
 		}
 	}
 

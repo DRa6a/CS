@@ -18,6 +18,7 @@
 | 10 | 网页玩家头像 | 新增 `WebSkinTextures`：TAB 列表 / @ 候选里网页玩家按 `cu.json` 的 `webAvatarUrl` 拉皮肤站头像，失败回退默认皮肤 | `99980b9` |
 | 11 | 在线人数校准 | 服务端每 100 tick 用真实 `PlayerList` 校准 `OnlineRegistry`，清掉 Carpet 假人残留；补登记不触发设密码提示 | `c73b3bb` |
 | 12 | HEAD 请求修复 | 探活/预取的 HEAD 请求不再写响应体（原来会 `IOException: stream closed`）；主题版本号重启后不再变空 | `7414e74` `02ecb13` |
+| 13 | 主题只存一份 | 磁盘上不再留解压后的网页目录，只保留 `<id>.zip` 缓存 + `<id>.json` 元数据，解压结果直接进内存；老目录自动打包迁移；下载失败时沿用旧缓存 | 本次 |
 
 ## 二、检查表
 
@@ -33,7 +34,9 @@
 | A4 | 主题持久 | 进主题后关标签页，重新打开 `/` | 自动进上次选的主题，不再弹选择页 | ☐ 通过 ☐ 不通过 | |
 | A5 | 恢复默认 | 访问 `/recover` | 清掉选择、回到选择页 | ☐ 通过 ☐ 不通过 | |
 | A6 | 热重载 | 编辑 `si/run/config/si/themes.json` 改某个 `name`，等 5 秒刷新选择页 | 名称跟着变，服务不用重启 | ☐ 通过 ☐ 不通过 | |
-| A7 | 哈希不符拦截 | 把 themes.json 里某主题的 `sha256` 改错，删掉 `config/si/theme-pages/<id>/`，刷新 `/api/themes` | 日志报校验失败，不部署该主题（不会装半个） | ☐ 通过 ☐ 不通过 | |
+| A7 | 哈希不符拦截 | 把 themes.json 里某主题的 `sha256` 改错、删掉 `config/si/theme-pages/<id>.zip`，刷新 `/api/themes` | 日志报校验失败，不部署该主题（不会装半个） | ☐ 通过 ☐ 不通过 | |
+| A11 | 磁盘只有一份 | 看 `config/si/theme-pages/` | 只有 `<id>.zip` + `<id>.json`，没有展开的网页目录 | ☐ 通过 ☐ 不通过 | |
+| A12 | 断网沿用缓存 | 把某主题 `url` 改成 404 地址，刷新 `/api/themes` | 状态显示「更新失败，沿用本地缓存：HTTP 404」，主题页仍能打开 | ☐ 通过 ☐ 不通过 | |
 | A8 | 下载失败不阻塞 | 把某主题 `url` 改成不存在的地址，刷新 | 该主题卡片标记不可用，其它主题和网页正常 | ☐ 通过 ☐ 不通过 | |
 | A9 | HEAD 探活 | `curl -I http://127.0.0.1:8765/` 和 `/theme/focus/` | 都返回 200，服务端日志无 `处理网页请求出错` / `stream closed` | ☐ 通过 ☐ 不通过 | |
 | A10 | 版本号不丢 | 重启服务端后看 `/api/themes` 或选择页 | default `v2.1.3`、focus `v1.1.12` 仍在，不是空 | ☐ 通过 ☐ 不通过 | |
@@ -74,7 +77,7 @@
 | 网页 | `http://127.0.0.1:8765/`（选择页）、`/recover` 恢复默认 |
 | 主题包本地源 | `http://127.0.0.1:8770/themes/{default,focus}/si-web.zip`（python 静态服务，仓库根目录） |
 | 主题登记 | `si/run/config/si/themes.json`（已登记 default + focus，带 SHA-256） |
-| 已部署主题 | `si/run/config/si/theme-pages/{default,focus}/` |
+| 已部署主题 | `si/run/config/si/theme-pages/{default,focus}.zip` + 同名 `.json`（只有缓存，没有展开目录） |
 | 测试账号 | `DRa6a`（admin）/ `test` / `Player69`，密码用你记得的那个；忘了在服务器控制台 `/si reset <玩家>` |
 | 服务端日志 | `si/run/logs/latest.log`、启动日志 `.workbuddy-ai/tmp/mc-server4.log` |
 | 客户端启动 | `cd cu && ./gradlew runClient`，或直接用 `dist/cu-2.1.3-client.jar` |
