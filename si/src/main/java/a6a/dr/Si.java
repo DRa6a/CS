@@ -22,6 +22,7 @@ import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.message.v1.ServerMessageEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.fabricmc.loader.api.FabricLoader;
@@ -32,7 +33,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.nio.file.Path;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -107,6 +110,35 @@ public class Si implements ModInitializer {
 				LOGGER.warn("处理玩家进入事件失败", e);
 			}
 			SiCore.events().add(EventLog.JOIN, handler.getPlayer().getName().getString(), "加入了服务器");
+		});
+
+		/* 地毯（Carpet）等模组的假人退出时不一定会走 ServerPlayConnectionEvents.DISCONNECT，
+		   只靠事件维护的快照会残留「已经下线的人」，网页在线人数就一直多算。
+		   兜底校准：每 5 秒一次，只查名字（不查 canPlay、不分配集合），只在真的缺/多时才写。 */
+		final int[] syncTick = {0};
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			if (++syncTick[0] < 100) return;
+			syncTick[0] = 0;
+			List<ServerPlayer> players = server.getPlayerList().getPlayers();
+			Set<UUID> live = new HashSet<>(players.size());
+			for (ServerPlayer player : players) {
+				UUID uuid = player.getUUID();
+				live.add(uuid);
+				OnlineRegistry.Info old = OnlineRegistry.get(uuid);
+				if (old == null) {
+					// 漏登记的补上（不触发首次设密码提示）
+					OnlineRegistry.put(new OnlineRegistry.Info(uuid,
+							player.getName().getString(), SiNetworking.canPlay(player)));
+				} else {
+					String name = player.getName().getString();
+					if (!old.name().equals(name)) {
+						OnlineRegistry.put(new OnlineRegistry.Info(uuid, name, old.hasCu()));
+					}
+				}
+			}
+			for (UUID uuid : OnlineRegistry.uuids()) {
+				if (!live.contains(uuid)) OnlineRegistry.remove(uuid);
+			}
 		});
 
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> {

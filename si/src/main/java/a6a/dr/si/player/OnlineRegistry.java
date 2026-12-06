@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -62,6 +63,11 @@ public final class OnlineRegistry {
 
 	public static List<Info> all() {
 		return new ArrayList<>(ONLINE.values());
+	}
+
+	/** 当前登记的 UUID 视图（ConcurrentHashMap 弱一致迭代，可在遍历中 remove），供校准用 */
+	public static Set<UUID> uuids() {
+		return ONLINE.keySet();
 	}
 
 	public static int size() {
