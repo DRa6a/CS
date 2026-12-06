@@ -207,11 +207,15 @@
   SI.ApiError = ApiError;
 
   /* ------------------------------------------------------ api client */
-  /** 正在进行的请求，页面离开时统一取消，避免控制台出现一堆取消报错。 */
+  /** 正在进行的请求，切换页面时取消掉写请求；GET 留给 keepalive 自然结束。 */
   var inflight = [];
   SI.abortInflight = function () {
-    inflight.slice().forEach(function (c) { try { c.abort(); } catch (e) {} });
-    inflight.length = 0;
+    inflight = inflight.filter(function (item) {
+      /* GET 幂等且结果只用于旧页面：强行 abort 会让控制台刷 net::ERR_ABORTED */
+      if (item.method === 'GET') return true;
+      try { item.controller.abort(); } catch (e) {}
+      return false;
+    });
   };
 
   /**
@@ -241,7 +245,8 @@
     if (method === 'GET' && opts.etag !== false && etags[url]) headers['If-None-Match'] = etags[url];
 
     var controller = new AbortController();
-    inflight.push(controller);
+    var slot = { controller: controller, method: method };
+    inflight.push(slot);
     var res;
     try {
       res = await fetch(SI.apiBase() + url, {
@@ -253,9 +258,9 @@
         /* GET 轮询在切页时继续跑完，避免控制台出现 net::ERR_ABORTED */
         keepalive: method === 'GET'
       });
-      inflight = inflight.filter(function (c) { return c !== controller; });
+      inflight = inflight.filter(function (c) { return c !== slot; });
     } catch (e) {
-      inflight = inflight.filter(function (c) { return c !== controller; });
+      inflight = inflight.filter(function (c) { return c !== slot; });
       if (e && e.name === 'AbortError') throw new ApiError(0, '请求已取消');
       throw new ApiError(0, '连不上 ' + SI.apiBase() + '，确认服务已启动、端口和 CORS 正常');
     }

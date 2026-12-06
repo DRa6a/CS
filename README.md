@@ -132,6 +132,8 @@ git clone https://github.com/DRa6a/CS.git
 | `/si status` | 在线人数 / 注册人数 / 网页地址 |
 | `/si reset <玩家>` | 重置某玩家密码（控制台，或 `si.json` 的 `admins` 名单） |
 
+> 在线人数的口径以服务端真实玩家列表为准：Carpet 等模组的假人退出时不一定走断线事件，Si 每 5 秒用 `PlayerList` 校准一次（补登记 / 清残留），网页和 `/si status` 读到的数不会再因为假人残留而虚高。正常玩家只做一次名字比对，不额外查权限。
+
 ---
 
 ## 五、配置
@@ -260,7 +262,8 @@ python tools/pack-theme.py default --name "默认主题" --repo DRa6a/CS --branc
   "mentionSound": true,
   "mentionSoundVolume": 0.7,
   "mentionSoundId": "cu:mention",
-  "mentionAvatar": "auto"
+  "mentionAvatar": "auto",
+  "webAvatarUrl": "https://littleskin.cn/avatar/player/{name}?size=96"
 }
 ```
 
@@ -283,6 +286,9 @@ python tools/pack-theme.py default --name "默认主题" --repo DRa6a/CS --branc
 - `mentionAvatar`：聊天栏里 `@在线玩家` 时在该行左侧画被 @ 者的头像
   - `auto`（默认）：只在检测到「聊天头像」类模组（Chat Heads 等）时才画，避免和它重复
   - `always`：总是画；`off`：不画
+- `webAvatarUrl`：**网页玩家**（没装 Cu 的人）在 TAB 列表 / @ 候选里的头像模板，`{name}` 换成玩家名，默认 LittleSkin（和网页端一致）
+  - 头像异步拉取，缩进 64×64 皮肤头部的区域注册成动态纹理；拉不到就回退原版默认皮肤，不会卡主线程
+  - 留空或模板里没有 `{name}` 会回退默认值；想换源写 `https://mc-heads.net/avatar/{name}/64` 这类即可
 
 #### 换掉提示音（资源包）
 
@@ -316,12 +322,15 @@ python tools/pack-theme.py default --name "默认主题" --repo DRa6a/CS --branc
 - **歌词 HUD**：单行字幕（只显示当前歌词，有官方翻译时加一行），位置/字号/透明度/翻译可配，不滚动
 - **歌词来源**：不占服务端带宽——Cu 直接从 Si 下发的音频直链里抠出网易云歌曲 id（`...?id=123.mp3`），在客户端自己拉 `/api/song/lyric`（原词 + 官方翻译）；直链没有 id 时按 歌名+歌手 搜一次，带缓存
 - **@ 补全**：聊天框输入 `@` 弹出带头像的在线玩家候选，方向键切换、Tab/回车确认、鼠标点击插入（匹配逻辑复用 MojiDrop）
+  - 候选上限 32 个，面板按屏幕剩余高度最多显示 12 行，超出用 ↑/↓ 滚动（右上角显示 `当前/总数`），不再只给前 8 个
+  - 用 ↑/↓ 翻聊天历史时面板自动让位：历史消息里的 `@玩家` 不会再触发补全把方向键吃掉，重新打字或点输入框即恢复
 - **被 @ 提醒**：消息里 `@你的名字` 会高亮一段时间（可闪烁）+ 提示音，时长/颜色/音量/声音 id 都能调，配置页里还有「试听」
   - 高亮是在聊天行真正的文本来源 `GuiMessage.Line#content()` 上改的，背景、文字、命中框三趟绘制共用一份，看到的就是点得到的
-  - 只认整名：`@Alex` 不会命中 `@Alexander`，也不区分大小写
+  - 只认整名：`@Alex` 不会命中 `@Alexander`，也不区分大小写；名字按 MC 用户名规则只取 ASCII 字母数字下划线，所以 `@Ony你好` 这种紧跟中文的写法也能命中
   - 提示音是模组自己的声音事件 `cu:mention`，资源包覆盖 `assets/cu/sounds.json` 就能换（见上文）
 - **聊天行 @ 头像**：消息里 `@在线玩家` 时，那一行左侧画出被 @ 者的头像，文字自动右移；`auto` 模式下只在装了聊天头像模组时才画，避免和它叠两层
   - 头像和文字共用同一套坐标与缩放，命中框也跟着右移，不会出现「字挪了、点击区没挪」
+- **TAB 列表里的网页玩家**：没装 Cu 的网页玩家也按 `webAvatarUrl` 拉皮肤站头像，加载中先显示默认皮肤；以前这里永远是 Steve
 - **与 MojiDrop 共存**：两者都混入 `ChatScreen`，但注入点错开，不会互相覆盖
   - **@ 提人**：两边都实现了，MojiDrop 把候选写进原版建议槽、Cu 是自绘头像面板，同时开会叠出两套列表。Cu 的 `CommandSuggestionsMixin` 在自绘面板激活时压掉原版列表，只保留带头像的那一套
   - **颜文字补全**：MojiDrop 的逻辑，正常可用。但它在 `onEdited` 里判断「文本以空格结尾」就发请求，而 Cu 插入 `@名字 ` 恰好以空格结尾——Cu 的 `ChatScreenMixin` 用 `rewriting` 标记 + `priority 500` 抢先取消这次回调，避免选完玩家名又弹出一批颜文字候选
