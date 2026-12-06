@@ -414,15 +414,59 @@
     function close() {
       pick.classList.remove('open');
       btn.setAttribute('aria-expanded', 'false');
-      document.body.classList.remove('pick-open');
+      menu.classList.remove('open', 'drop-up');
+      menu.removeAttribute('style');
+      if (menu.parentNode && menu.parentNode !== pick) pick.appendChild(menu);
+    }
+    /* 浮层打开时挂到 body 上用 fixed 定位。
+       main 自带 stacking context，留在卡片里的话 z-index 再高也压不过
+       fixed 的底部导航；固定定位同时也不受任何父级 overflow 裁剪。 */
+    function placeMenu() {
+      var rect = btn.getBoundingClientRect();
+      var vw = window.innerWidth || document.documentElement.clientWidth;
+      var vh = window.innerHeight || document.documentElement.clientHeight;
+      var nav = document.getElementById('bottomNav');
+      var bottomLimit = vh;
+      if (nav) {
+        var nr = nav.getBoundingClientRect();
+        if (window.getComputedStyle(nav).display !== 'none' && nr.height > 0) bottomLimit = nr.top;
+      }
+      var gap = 10, pad = 8, cap = 288;
+      var block = pick.classList.contains('pick-block');
+      var w = Math.min(block ? rect.width : 200, vw - pad * 2);
+      var left = block ? rect.left : rect.right - w;
+      left = Math.max(pad, Math.min(left, vw - pad - w));
+      menu.style.maxHeight = '';
+      menu.style.position = 'fixed';
+      menu.style.zIndex = '90';
+      menu.style.width = w + 'px';
+      menu.style.left = left + 'px';
+      menu.style.right = 'auto';
+      menu.style.top = 'auto';
+      menu.style.bottom = 'auto';
+      var below = Math.max(0, bottomLimit - rect.bottom - gap);
+      var above = Math.max(0, rect.top - gap);
+      var natural = Math.min(cap, menu.scrollHeight || cap);
+      if (below < natural && above > below) {
+        /* 下方放不下就向上翻：用 bottom 锚定，菜单底边贴着按钮，
+           高度按内容自然收缩，不会因为预留 288px 而在中间留一大块空档 */
+        menu.classList.add('drop-up');
+        menu.style.maxHeight = Math.min(cap, Math.max(120, above)) + 'px';
+        menu.style.bottom = (vh - rect.top + gap) + 'px';
+      } else {
+        menu.classList.remove('drop-up');
+        menu.style.maxHeight = Math.min(cap, Math.max(120, below)) + 'px';
+        menu.style.top = (rect.bottom + gap) + 'px';
+      }
     }
     function open() {
       pick.classList.add('open');
       btn.setAttribute('aria-expanded', 'true');
-      /* 抬高主内容层级，避免浮层被 fixed 的底部导航/顶栏盖住 */
-      document.body.classList.add('pick-open');
+      if (menu.parentNode !== document.body) document.body.appendChild(menu);
+      menu.classList.add('open');
+      placeMenu();
       var active = menu.querySelector('.pick-item.active:not(:disabled)');
-      if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest' });
+      if (active) menu.scrollTop = Math.max(0, active.offsetTop - menu.clientHeight / 2 + active.offsetHeight / 2);
     }
     function markActive() {
       Array.prototype.forEach.call(menu.querySelectorAll('.pick-item'), function (el) {
@@ -470,7 +514,7 @@
         open();
         var first = menu.querySelector('.pick-item.active:not(:disabled)') ||
           menu.querySelector('.pick-item:not(:disabled)');
-        if (first) first.focus();
+        if (first) { try { first.focus({ preventScroll: true }); } catch (err) { first.focus(); } }
       } else if (e.key === 'Escape') {
         close();
       }
@@ -486,7 +530,14 @@
       } else if (e.key === 'Escape') { e.preventDefault(); close(); btn.focus(); }
     });
     document.addEventListener('click', function (e) {
-      if (!pick.contains(e.target)) close();
+      if (!pick.contains(e.target) && !menu.contains(e.target)) close();
+    });
+    /* 页面滚动后 fixed 浮层会和按钮脱位，直接收起；resize 时重新摆位 */
+    window.addEventListener('scroll', function () {
+      if (menu.classList.contains('open')) close();
+    }, { passive: true });
+    window.addEventListener('resize', function () {
+      if (menu.classList.contains('open')) placeMenu();
     });
   }
 
