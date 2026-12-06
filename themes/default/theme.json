@@ -6,8 +6,8 @@
   "description": "Si 点歌台默认网页主题，支持浏览器端主题切换与沙箱运行",
   "entry": "index.html",
   "files": 12,
-  "size": 74791,
-  "sha256": "2889f83b0a76124319530de569741217d26e9d7e392c5015afeb691e2935f846",
+  "size": 74891,
+  "sha256": "f1ae4c82a4fd8ddc5f409ca9e46875fddbaf666ae3c59c63560b1ee840baef7f",
   "download": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/default/si-web.zip",
   "checksum": "https://raw.githubusercontent.com/DRa6a/CS/main/themes/default/si-web.zip.sha256",
   "updatedAt": "2026-12-06"

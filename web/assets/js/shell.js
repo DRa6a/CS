@@ -540,7 +540,6 @@
         '<div class="player-ctrl">' +
           '<button class="btn btn-primary btn-round" id="sidePlay" title="播放 / 暂停">' +
             svg(wp.playing ? 'pause' : 'play') + '</button>' +
-          '<button class="btn btn-sm btn-ghost" id="sideStop">停止</button>' +
           '<span class="grow"></span>' +
           '<input type="range" class="vol" id="sideVol" min="0" max="100" value="' +
             Math.round((wp.volume || .7) * 100) + '" title="音量">' +
@@ -554,8 +553,6 @@
     if (useWeb) {
       var play = SI.qs('#sidePlay');
       if (play) play.addEventListener('click', function () { SI.webToggle(); });
-      var stop = SI.qs('#sideStop');
-      if (stop) stop.addEventListener('click', function () { SI.webStop(); });
       var dismiss = SI.qs('#sideDismiss');
       if (dismiss) dismiss.addEventListener('click', function () {
         /* 叉掉 = 这首放完了，不是暂停：直接清空，不再留着可以「继续播」的残影 */
@@ -578,6 +575,9 @@
     var s = SI.entryState(e);
     if (s === 'QUEUED') return 'queued';
     if (s === 'PLAYING' || Number(e.playing) > 0) return 'playing';
+    /* 失败 / 已离线以前都落进「已播完」，看着像这首放过了，其实一声都没响 */
+    if (s === 'FAILED') return 'failed';
+    if (s === 'OFFLINE') return 'offline';
     return 'done';
   }
   function fromTo(e) {
@@ -613,6 +613,11 @@
         stateHtml = '<span class="hist-playing" tabindex="0">' +
           '<span class="badge ok">' + n + ' 人正在播放</span>' +
           (avatars ? '<span class="hist-avatars">' + avatars + '</span>' : '') + '</span>';
+      } else if (st === 'failed') {
+        stateHtml = '<span class="badge danger"' +
+          (e.message ? ' title="' + SI.esc(e.message) + '"' : '') + '>失败</span>';
+      } else if (st === 'offline') {
+        stateHtml = '<span class="badge warn">已离线</span>';
       } else {
         stateHtml = '<span class="badge">已播完</span>';
       }
